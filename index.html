@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f8fc">
+  <meta name="description" content="上传英文录音，生成可校对的文稿，分析发音、流利度和原文匹配度，逐段对听与跟读。">
+  <meta name="robots" content="noindex,nofollow">
+  <title>口语分析工作台 · EchoLab</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./studio.css">
+  <link rel="stylesheet" href="./report.css">
+</head>
+<body>
+<header class="top">
+  <div class="shell bar">
+    <a class="brand" href="#studio" data-act="home"><img src="./mark.svg" width="36" height="36" alt="">EchoLab</a>
+    <nav aria-label="主导航">
+      <button data-act="home" class="here" aria-current="page"><svg class="ico"><use href="./icons.svg#PanelsTopLeft"/></svg>口语工作台</button>
+      <button data-act="history"><svg class="ico"><use href="./icons.svg#History"/></svg>练习记录</button>
+    </nav>
+    <button class="about" data-act="guide"><svg class="ico"><use href="./icons.svg#CircleHelp"/></svg>评分说明</button>
+  </div>
+</header>
+<main class="shell" id="workspace" tabindex="-1">
+  <div class="boot" role="status">正在打开口语工作台…</div>
+  <noscript>使用录音和分析功能需要启用 JavaScript。</noscript>
+</main>
+<footer class="shell">
+  <span>EchoLab · 英语口语训练</span><div><button data-act="privacy">数据与隐私</button><button data-act="about">模型与许可</button></div>
+</footer>
+<input id="audio-file" type="file" accept="audio/*,.wav,.m4a,.mp3,.webm,.ogg,.flac,.aac" hidden>
+<input id="text-file" type="file" accept=".txt,text/plain" hidden>
+<dialog id="modal" aria-labelledby="dialog-title"></dialog>
+<div id="live" role="status" aria-live="polite" hidden></div>
+<script type="module" src="./app.js"></script>
+</body></html>

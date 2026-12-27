@@ -1,0 +1,39 @@
+EchoLab Studio · Speech model and library notices
+
+This distribution contains compressed and split versions of public models.
+The classroom feedback, timing heuristics and training scores are independent of Pearson.
+
+English ASR
+  Sherpa-ONNX Zipformer English 2023-06-26 (int8, Apache-2.0)
+  https://github.com/k2-fsa/sherpa-onnx
+  Source model https://huggingface.co/Zengwei/icefall-asr-librispeech-zipformer-2023-05-15
+  The application provides its own browser-side fbank and transducer decoding implementation.
+
+Acoustic phoneme inference
+  https://huggingface.co/ron-jo/hubert-base-phoneme-en-onnx
+  Revision f3bb2cd6e990ec859a9a2f7bb5e29d083893dd41, int8, Apache-2.0
+
+Reference speech
+  KittenTTS Nano 0.8 int8, KittenML (Apache-2.0)
+  https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8
+  Revision 84781d74e29ee25217551556398b42f80593a813
+  https://github.com/KittenML/KittenTTS
+  Two provided voice arrays were extracted as raw float32 values.
+  phonemizer.js 1.2.1 (Apache-2.0) https://github.com/xenova/phonemizer.js
+  Uses eSpeak NG https://github.com/espeak-ng/espeak-ng
+  eSpeak NG source and license https://github.com/espeak-ng/espeak-ng/blob/master/COPYING
+
+Pronunciation dictionary
+  CMU Pronouncing Dictionary, Carnegie Mellon University (see cmudict.txt)
+  https://github.com/cmusphinx/cmudict
+  Converted to lower-case JSON, filtered spelling keys, adjusted the entry for vegan.
+
+Inference runtime
+  ONNX Runtime Web 1.31.1, Microsoft Corporation (MIT)
+  https://github.com/microsoft/onnxruntime
+  See onnxruntime.txt and ort-notices.txt.
+
+Icons
+  Lucide, https://lucide.dev (see lucide.txt). Selected symbols were collected into a sprite.
+
+Licenses in this directory apply to the respective components.

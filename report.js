@@ -193,7 +193,7 @@ function practiceView(s){
     '<div class="tryPane"><div class="drillBox"><div class="between">'+badge(({phrase:'短语跟读',link:'连读练习',word:'单词跟读'})[t.type])+
     '<label class="loop"><input id="loop" type="checkbox" '+(s.loop?'checked':'')+'>'+icon('Repeat2',15)+'循环对听</label></div>'+
     '<h3 lang="en">'+esc(t.text)+'</h3><p>'+esc(t.action)+'</p>'+
-    wavePair(t,r?button('origTask','听初次录音','Play','flat'):'',{take:r?.id})+
+    wavePair(t,r?button('origTask','听初次录音','Play','flat'):'',{take:r?.id,takeGap:r?.gap})+
     '<div class="actions recordRow">'+button('retake',r?'再录一次':'开始跟读','Mic','primary lg')+button('takeFile','上传练习','Upload','flat')+'</div></div>'+
     (r?'<div class="takeResult"><div class="between wrap"><div><h3>第 '+rows.length+' 次跟读</h3><p>'+status+'</p></div><div class="takeScore">'+(r.score!=null?r.score+' <small>/ 100</small>':'暂不评分')+'</div></div>'+
       '<p>'+esc(r.feedback)+'</p><p>识别文稿　<span lang="en">'+esc(r.spoken)+'</span></p>'+

@@ -222,7 +222,16 @@ async function readAloud(text,voice){
     report('生成示范朗读',.4+.59*i/sections.length,'第 '+(i+1)+' / '+sections.length+' 段');
     let s=sections[i].replace(/[‘’]/g,"'").replace(/[“”]/g,'"');
     if(!/[.?!,;]$/.test(s))s+='.';
-    const phones=(await phonemize(s,'en-us')).join(' ');
+    // The phonemizer returns bare clauses. Kitten needs the punctuation token
+    // at the end even for a single word. Without it the decoder sometimes
+    // swallows the initial consonant or invents an extra syllable at release.
+    const clauses=await phonemize(s,'en-us');
+    const end=s.at(-1);
+    const internal=s.slice(0,-1).match(/[,;:](?=\s)/g)||[];
+    const phones=clauses.map((segment,k)=>{
+      const boundary=k===clauses.length-1?end:internal.length===clauses.length-1?internal[k]:'';
+      return segment.trimEnd()+(boundary&&!/[.?!,;:]$/.test(segment.trimEnd())?' '+boundary:'');
+    }).join(' ');
     const words=phones.match(/[\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]/gu);
     if(!words)continue;
     const ids=[0,...[...words.join(' ')].map(ch=>tokenizer.get(ch)).filter(id=>id!=null),0];
@@ -239,6 +248,11 @@ async function readAloud(text,voice){
     for(let k=b-6000;k<b-900;k+=240){
       if(k>a+2800&&rms(k)<.003&&rms(k+240)<.003&&rms(k+480)<.003&&rms(k+720)<.003)b=k+900;
     }
+    // Preserve a short release after the final sound while removing long
+    // generated silence only. Neither audio clock nor playback rate changes.
+    let release=b;
+    while(release>a+2640&&rms(release-240)<.0025)release-=240;
+    b=Math.min(b,release+1440);
     const piece=samples.slice(a,b);
     for(let k=0;k<Math.min(240,piece.length);k++)piece[piece.length-1-k]*=k/240;
     pieces.push(piece);
@@ -250,11 +264,19 @@ async function readAloud(text,voice){
   for(const a of pieces){out.set(a,pos);pos+=a.length}
   return toWav(out,24000);
 }
+// Detect phones in the actual, separately synthesized word played in the
+// upper lane. This never changes the learner's transcript or scores.
+async function locateDemo(x){
+  if(!(x instanceof Float32Array)||x.length<.12*RATE||x.length>4*RATE)return [];
+  await session('phones');
+  return acoustic(x,0);
+}
 async function job({id,type,x,text,voice,reference}){
   current=id;
   try{
     if(!config)config=await jsonFile('./runtime/config.json');
-    const value=type==='analyze'?await analyze(x,reference||''):type==='dict'?await dictionary(text):await readAloud(text,voice||'bella');
+    const value=type==='analyze'?await analyze(x,reference||''):type==='dict'?await dictionary(text):
+      type==='locateDemo'?await locateDemo(x):await readAloud(text,voice||'bella');
     postMessage({id,value});
   }catch(e){
     console.warn('Audio worker error',e.message);

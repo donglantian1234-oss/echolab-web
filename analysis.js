@@ -160,12 +160,14 @@ function priorities(a){
     const cut=i+(rep.end-i+1)/2;
     const clean=ws.slice(lo,hi+1).filter(w=>w.index<i||w.index>=cut);
     if(clean.length)add(target('phrase',lo,hi,ws,'重复起句','想好开头，跟着示范一遍说完。',clean.map(w=>w.word).join(' ')),
-      'flow',ws.slice(i,rep.end+1).map(w=>w.index),{label:rep.phrase});
+      'flow',ws.slice(i,rep.end+1).map(w=>w.index),{label:rep.phrase,
+        interruption:{a:ws[i].start,b:ws[cut-1].end,kind:'重复'}});
   }
   for(const w of f.fillers){
     const lo=Math.max(0,w.index-2),hi=Math.min(ws.length-1,w.index+3);
     const clean=ws.slice(lo,hi+1).filter(t=>!filler(t.word)).map(t=>t.word);
-    if(clean.length)add(target('phrase',lo,hi,ws,'填充音','先想好下一小段，再连起来说。',clean.join(' ')),'flow',[w.index],{label:w.word});
+    if(clean.length)add(target('phrase',lo,hi,ws,'填充音','先想好下一小段，再连起来说。',clean.join(' ')),'flow',[w.index],
+      {label:w.word,interruption:{a:w.start,b:w.end,kind:'填充音'}});
   }
   return items;
 }
@@ -234,9 +236,15 @@ export function practiceScore(a,t){
     return parts;
   }
   if(spoken.length!==needed||a.diff?.counts.lost||a.diff?.counts.added||a.diff?.counts.changed&&a.words.some((v,i)=>v.word!==tokens(t.text)[i]?.word&&!v.target))return parts;
-  const gaps=a.flow.pairs.filter(p=>p.located&&p.usable);
-  if(!gaps.length||gaps.length<.5*(needed-1))return parts;
-  parts.pause=Math.max(0,100-gaps.reduce((s,p)=>s+(p.type==='boundary'&&p.len<.8?0:Math.min(50,Math.round(Math.max(0,p.len-.24)*80))),0));
+  // Use the same evidence as the report. Do not turn a natural boundary
+  // or a weakly localized interval into an instruction to speak faster.
+  const gaps=a.flow.pairs.filter(p=>p.located&&p.usable&&grounded(a.words[p.i])&&grounded(a.words[p.i+1]));
+  if(!gaps.length||gaps.length<.5*(needed-1)||
+     a.flow.breaks.some(g=>g.len>=.65&&!gaps.some(p=>p.gap===g)))return parts;
+  const risks=a.flow.rhythmRisk;
+  parts.pause=Math.max(0,100-risks.reduce((s,p)=>s+Math.min(50,Math.round(Math.max(0,p.len-.24)*80)),0));
+  const worst=maxBy(risks,p=>p.len);
+  if(worst)parts.gap={a:worst.gap.a,b:worst.gap.b,len:worst.len,label:worst.label};
   if(parts.phone!=null)parts.score=Math.round(parts.phone*(t.type==='link'?.4:.7)+parts.pause*(t.type==='link'?.6:.3));
   return parts;
 }

@@ -1,9 +1,10 @@
 import {esc,icon,button,wave,$,$$} from './ui.js';
-import {snippet,demoAudio} from './media.js';
+import {snippet,demoAudio,decode,execute} from './media.js';
 import {clamp,wavePeaks} from './signal.js';
 
 let nextId=0;
 const cache=new WeakMap();
+const demoEvents=new WeakMap();
 let observer;
 
 // Two independent clocks. The widths show real duration on a common scale;
@@ -11,8 +12,10 @@ let observer;
 export function wavePair(t,controls='',options={}){
   const uid='pair-'+(++nextId);
   const data=' data-id="'+uid+'" data-kind="lane"';
+  const band=options.take?options.takeGap:t.gap||t.interruption;
   const attrs=' data-text="'+esc(t.text)+'" data-start="'+t.start+'" data-end="'+t.end+'"'+
-    (t.gap?' data-a="'+t.gap.a+'" data-b="'+t.gap.b+'"':'')+
+    (band&&band.b>band.a?' data-a="'+band.a+'" data-b="'+band.b+'" data-band="'+esc(band.kind||'停顿')+'"':'')+
+    (!options.take&&t.category==='pron'&&t.lo===t.hi?' data-cue="'+t.lo+'"':'')+
     (options.take?' data-take="'+esc(options.take)+'"':'');
   const row=(act,label)=>'<button type="button" class="lane '+act+'" data-act="'+act+'"'+data+' aria-label="播放'+label+'">'+
     '<span class="laneName"><span class="soundIcon">'+icon('Play',14)+icon('Pause',14)+'</span>'+label+'</span>'+
@@ -52,13 +55,55 @@ function draw(box,source,model){
     env.style.width=fraction*100+'%';
     env.innerHTML=wave(wavePeaks(v.x,Math.max(10,Math.round(fraction*190))),54);
     $('.laneTime',lane).textContent=v.duration.toFixed(2)+' s';
-    if(name==='mine'&&box.dataset.a&&!box.dataset.take){
-      const a=clamp((+box.dataset.a-box.dataset.start)/v.duration,0,1);
-      const b=clamp((+box.dataset.b-box.dataset.start)/v.duration,a,1);
+    if(name==='mine'&&box.dataset.a){
+      const offset=box.dataset.take?0:+box.dataset.start;
+      const a=clamp((+box.dataset.a-offset)/v.duration,0,1);
+      const b=clamp((+box.dataset.b-offset)/v.duration,a,1);
       const marker=document.createElement('span');
-      marker.className='quietZone';marker.title='录音中的低能量间隔';
+      marker.className='quietZone';marker.title='录音中的'+box.dataset.band;
       marker.style.left=100*a+'%';marker.style.width=100*(b-a)+'%';
       env.append(marker);
+    }
+  }
+}
+
+// CTC emissions are evidence of a sound near an instant, not boundaries.
+// Never stretch the recorded time to guess a position on the other lane.
+export function cuePositions(w,events,duration){
+  if(!w||w.inserted||w.manual||w.disputed||w.short||!w.phones?.length||
+      !w.cues?.length||events?.length!==w.phones.length)return [];
+  const matched=w.phones.map((p,i)=>events[i].c>=.37&&
+    (p.code===events[i].p||p.accepted?.includes(events[i].p)));
+  if(matched.filter(Boolean).length<Math.ceil(.75*matched.length))return [];
+  const points=[];
+  for(const cue of w.cues){
+    const i=cue.index,p=w.phones[i],e=events[i];
+    if(!p?.event||!matched[i]||p.hit||e.p!==p.code||p.event.c<.72||e.c<.72||
+       !(matched[i-1]||matched[i+1]))continue;
+    const mine=p.event.t-w.start;
+    if(mine>0&&mine<w.end-w.start&&e.t>0&&e.t<duration)
+      points.push({mine,demo:e.t,heard:cue.heard,expected:cue.expected});
+  }
+  return points;
+}
+async function demoAnchors(blob){
+  if(!demoEvents.has(blob)){
+    // decode() uses the same 16 kHz clock as the original analysis. The
+    // displayed waveform still comes from the 24 kHz playback buffer.
+    const job=decode(blob,4).then(({x})=>execute('locateDemo',{x})).catch(()=>{
+      demoEvents.delete(blob);return [];
+    });
+    demoEvents.set(blob,job);
+  }
+  return demoEvents.get(blob);
+}
+function plotCues(box,points,source,model){
+  for(const point of points){
+    for(const [name,duration,label] of [['mine',source.duration,point.heard],['demo',model.duration,point.expected]]){
+      const marker=document.createElement('span');
+      marker.className='cuePoint';marker.title='/'+label+'/ 附近';
+      marker.style.left=100*clamp(point[name]/duration,0,1)+'%';
+      $('.'+name+' .envelope',box).append(marker);
     }
   }
 }
@@ -88,7 +133,17 @@ async function populate(box,s){
     if(!live())return;
     draw(box,original,model);
     box.dataset.ready='yes';
-    status.textContent=box.dataset.a?'色带标出我的停顿位置 · 同一时间刻度':'同一时间刻度 · 音量已分别归一化';
+    status.textContent=box.dataset.a?'色带标出我的'+box.dataset.band+'位置 · 同一时间刻度':'同一时间刻度 · 音量已分别归一化';
+    const w=s.a?.words[+box.dataset.cue];
+    if(w?.word===demo.text&&w.start===+box.dataset.start&&w.end===+box.dataset.end&&w.cues.some(c=>c.index>=0)){
+      const events=await demoAnchors(blob);
+      if(!live())return;
+      const points=cuePositions(w,events,model.duration);
+      if(points.length){
+        plotCues(box,points,original,model);
+        status.textContent='橙点标出建议对听的音（位置估计） · 同一时间刻度';
+      }
+    }
   }catch(e){
     if(!live())return;
     cache.delete(box);

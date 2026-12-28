@@ -185,11 +185,12 @@ async function evaluate(c,purpose='new'){
     if(isTake){
       const score=practiceScore(a,t);
       const w=a.words[0];
-      const cue=a.pron.flags[0]?.cues[0];
+      const flagged=a.pron.flags[0],cue=flagged?.cues[0];
       const advice=a.quality.noisy||a.quality.clipped?'录音质量影响定位。换到安静处，贴近麦克风再试一次。':
         a.acousticError?'发音模型未加载，建议检查网络后重试。':
         score.score==null?a.diff?.edits?'识别文稿与目标有差异。先对听两段，避免把识别偏差当成发音错误。':'声音定位不够稳定。听一遍录音，确认完整收尾后再录。':
-        cue?cueText(cue):score.pause!=null&&score.pause<95?'听听两个词之间的间隔，试着用一次呼气接上。':
+        score.gap?'“'+score.gap.label+'” 之间约停了 '+score.gap.len.toFixed(2)+' 秒。对听色带前后，跟着示范连读一次。':
+        cue?(a.words.length>1?'“'+flagged.word+'” 的'+cueText(cue):cueText(cue)):
         score.score>=90?'可比声音与目标接近。把这一段放回整句话，用自然语速再读。':'对听示范和刚才的录音，选一处差别再跟读。';
       const take={id:uuid(),task:t,spoken:a.transcript,time:Date.now(),wav:c.wav,...score,
         feedback:advice,compare:t.type==='word'&&a.words.length===1&&(w.target||w.word===t.text)?{phones:w.phones}:null};

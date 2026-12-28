@@ -246,6 +246,13 @@ details[open]>summary>.ico{transform:rotate(180deg)}
  .soundPair{margin-top:11px}
  .waveStatus{font-size:11px}
 }
+@media(max-width:440px){
+ .tablist{padding-inline:5px;gap:2px}
+ .tablist button{flex:1 0 auto;min-width:40px;justify-content:center;font-size:clamp(13px,3.8vw,14px);padding-inline:1px}
+ .tablist .number{display:none}
+ .issue>summary{position:relative;padding:12px 25px 12px 10px;gap:6px}
+ .issue>summary>.ico{position:absolute;right:6px;top:calc(50% - 8px)}
+}
 @media print{
  body{display:block;background:white}
  body>*:not(#printView){display:none!important}

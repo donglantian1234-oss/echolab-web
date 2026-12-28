@@ -7,10 +7,11 @@ import {tokens} from './text.js';
 import {cueText} from './acoustics.js';
 import {report,pane,focusView,taskList,editDialog,exportOptions} from './report.js';
 import {exportFile} from './export.js';
+import {pairItems,showWaves,waveTick} from './waveforms.js';
 const root=$('#workspace');
 const dialog=$('#modal');
 const s={page:'studio',clip:null,a:null,report:null,rows:[],voice:'bella',rate:1,reference:'',tab:'script',
-  focus:-1,group:0,task:null,temporary:false,loop:false,pronFilter:'all',editRef:false};
+  focus:-1,group:0,task:null,temporary:false,loop:false,editRef:false};
 let mic=null,micPending=false,job=false,filePurpose='studio',textTarget='reference',serial=0,recordSession=0,cursor=0;
 let activityBtn;
 const still=()=>{stop();cursor=0;s.loop=false};
@@ -26,6 +27,11 @@ function feedback(e){
     const err=$('#sourceError');err.textContent=msg;err.hidden=false;
   }else toast(msg,true);
 }
+function initialFocus(){
+  const target=s.a.tasks[0];
+  s.focus=target?.focus[0]??-1;
+  s.group=s.a.words[s.focus]?.group??0;
+}
 function refresh(){
   root.innerHTML=s.page==='studio'?home(s):s.page==='history'?archive(s):report(s);
   $$('nav button').forEach(b=>{
@@ -36,6 +42,7 @@ function refresh(){
   document.title=(s.page==='studio'?'口语分析工作台':s.page==='history'?'练习记录':s.report.title)+' · EchoLab';
   if($('#seek'))showCursor(cursor);
   if(s.page==='report')syncSelection();
+  showWaves(s);
 }
 async function route(hash=location.hash){
   const id=++serial;
@@ -51,13 +58,15 @@ async function route(hash=location.hash){
       const c=entry===s.report&&s.clip?s.clip:await decode(entry.wav);
       if(id!==serial)return;
       c.name=entry.title;
-      if(s.report?.id!==entry.id)Object.assign(s,{focus:-1,group:0,task:entry.takes.at(-1)?.task||null,pronFilter:'all',editRef:false});
+      const changed=s.report?.id!==entry.id;
+      if(changed)Object.assign(s,{focus:-1,group:0,task:entry.takes.at(-1)?.task||null,editRef:false});
       Object.assign(s,{page:'report',report:entry,clip:c,reference:entry.reference,a:analyze(entry.raw,entry.reference,entry.manual),tab:r[2]||'script',
         temporary:!!s.rows.find(row=>row.id===entry.id)?.temporary});
+      if(changed)initialFocus();
     }catch(e){toast(e.message,true);s.page='history'}
   }else{
     const reset=s.report||s.page==='report';
-    if(reset)Object.assign(s,{report:null,clip:null,a:null,task:null,reference:'',editRef:false,focus:-1,group:0,pronFilter:'all'});
+    if(reset)Object.assign(s,{report:null,clip:null,a:null,task:null,reference:'',editRef:false,focus:-1,group:0});
     s.page=hash==='#history'?'history':'studio';
   }
   refresh();window.scrollTo(0,0);
@@ -87,6 +96,7 @@ function tab(name,scroll=true){
   }
   $('#pane').innerHTML=pane(s);
   syncSelection();
+  showWaves(s);
   if(scroll&&($('.reportBody').getBoundingClientRect().top<0||innerHeight-$('.reportBody').getBoundingClientRect().top<320)){
     $('.reportBody').scrollIntoView({block:'start'});
   }
@@ -180,7 +190,7 @@ async function evaluate(c,purpose='new'){
         a.acousticError?'发音模型未加载，建议检查网络后重试。':
         score.score==null?a.diff?.edits?'识别文稿与目标有差异。先对听两段，避免把识别偏差当成发音错误。':'声音定位不够稳定。听一遍录音，确认完整收尾后再录。':
         cue?cueText(cue):score.pause!=null&&score.pause<95?'听听两个词之间的间隔，试着用一次呼气接上。':
-        score.score>=90?'可比声音与目标接近。把这一段放回整句话，用自然语速再读。':'慢速对听示范和刚才的录音，选一处差别再跟读。';
+        score.score>=90?'可比声音与目标接近。把这一段放回整句话，用自然语速再读。':'对听示范和刚才的录音，选一处差别再跟读。';
       const take={id:uuid(),task:t,spoken:a.transcript,time:Date.now(),wav:c.wav,...score,
         feedback:advice,compare:t.type==='word'&&a.words.length===1&&(w.target||w.word===t.text)?{phones:w.phones}:null};
       s.report.takes.push(take);
@@ -188,10 +198,14 @@ async function evaluate(c,purpose='new'){
       tab('train',false);
       $('.takeResult')?.scrollIntoView({block:'nearest'});
     }else{
-      s.report=retry?{...s.report,raw}:{id:uuid(),title:c.name||'英语录音',time:Date.now(),raw,reference,manual:'',wav:c.wav,takes:[]};
-      s.a=a;s.focus=-1;s.group=0;s.task=null;s.tab='script';s.pronFilter='all';s.editRef=false;
+      if(retry&&raw.review==='failed'&&s.report.raw.review==='done'&&!s.report.raw.acousticError){
+        throw Error('上下文复核未完成，已保留原来的分析。');
+      }
+      s.report=retry?{...s.report,raw,initialWords:s.report.initialWords||s.report.raw.firstWords||s.report.raw.rawWords}:{id:uuid(),title:c.name||'英语录音',time:Date.now(),raw,reference,manual:'',wav:c.wav,takes:[]};
+      s.a=a;initialFocus();s.task=null;s.tab='script';s.editRef=false;
       await persist();
       if(id!==serial)return;
+      if(retry&&s.report.manual)toast('已更新自动转写，手动校对稿保留。可在“校对”里恢复自动转写。');
       await go('report/'+s.report.id+'/script');
     }
   }catch(e){
@@ -210,7 +224,7 @@ async function updateWords(ref,manual){
     Object.assign(before.dict,dict);
   }
   const a=analyze(before,reference,edit);
-  s.a=a;s.reference=reference;s.focus=-1;s.group=0;s.task=null;s.editRef=false;s.pronFilter='all';
+  s.a=a;s.reference=reference;initialFocus();s.task=null;s.editRef=false;
   Object.assign(r,{manual:edit,reference});
   await persist();close();refresh();
   toast('已更新，原始录音和初始转写均已保留');
@@ -251,6 +265,7 @@ window.addEventListener('studiostop',()=>{
     activityBtn.removeAttribute('aria-pressed');activityBtn=null;
   }
   $('.spoken .sounding')?.classList.remove('sounding');
+  $$('.lane.listening').forEach(v=>v.classList.remove('listening'));
 });
 const demo=text=>({text,voice:s.voice,label:'示范朗读'});
 const clipAudio=(start,end)=>({blob:snippet(s.clip.x,start,end),offset:start,origin:true,label:'我的录音'});
@@ -259,16 +274,18 @@ async function play(el,list,loop=false){
   const key=el.dataset.act+'-'+(el.dataset.index||el.dataset.id||'')+'-'+(el.dataset.kind||'');
   if(playing()===key){stop();return}
   stop();
-  if(el.dataset.act!=='word'&&el.dataset.act!=='compareRow')el.dataset.old=el.innerHTML;
+  const box=el.closest('.soundPair');
+  const swap=el.dataset.act!=='word'&&!el.classList.contains('lane');
+  if(swap)el.dataset.old=el.innerHTML;
   const promise=playQueue(key,list,{
     onPart:item=>{if(!item.main)playStatus(item.label+(loop?' · 循环':''))},
-    onTick:(item,t)=>{if(item.main||item.origin)showCursor(t);if(item.text&&$('#listenStatus span')?.textContent.includes('%'))playStatus(item.label)},
+    onTick:(item,t)=>{waveTick(box,item,t);if(item.main||item.origin)showCursor(t);if(item.text&&$('#listenStatus span')?.textContent.includes('%'))playStatus(item.label)},
     onProgress:p=>playStatus(p.phase+' '+Math.round(p.fraction*100)+'%'+(p.detail?' · '+p.detail:'')+' '),
     loop
   });
   activityBtn=el;
   el.setAttribute('aria-pressed','true');el.classList.add('isPlaying');
-  if(el.dataset.act!=='word'&&el.dataset.act!=='compareRow')el.innerHTML=icon('Pause',17)+(el.classList.contains('only')?'':'暂停');
+  if(swap)el.innerHTML=icon('Pause',17)+(el.classList.contains('only')?'':'停止');
   await promise;
   if(list[0]?.main)showCursor(0);
 }
@@ -276,53 +293,49 @@ function mainAudio(el){
   if(playing().startsWith('play-')){stop();return}
   return play(el,[{blob:s.clip.wav,main:true,skip:cursor>=s.clip.duration-.04?0:cursor}]);
 }
-function pairFor(kind,index){
-  const w=s.a.words[index],g=s.a.groups[w.group];
-  if(kind==='phrase')return {text:g.text,start:g.start,end:g.end};
-  return exercise(s.a,kind,index);
-}
 async function audioAction(el,act,i,kind){
+  if(kind==='lane'){
+    const box=el.closest('.soundPair');
+    const [reference,original]=pairItems(box,s);
+    const list=act==='ab'?compareItems(original,reference):[act==='demo'?reference:original];
+    return play(el,list,s.tab==='train'&&s.loop);
+  }
   if(act==='play')return mainAudio(el);
   if(act==='preview')return play(el,[demo('A little practice every day makes speaking feel more natural.')]);
   if(act==='demoAll'||act==='demoRef')return play(el,[demo(act==='demoAll'?s.a.transcript:s.reference)]);
-  if(act==='word'||act==='phraseFocus'){
+  const phrasePlay=act==='mine'&&kind==='phrase';
+  if(act==='word'||act==='phraseFocus'||phrasePlay){
     const w=s.a.words[i];
-    s.focus=act==='phraseFocus'?-1:i;
-    if(act==='word')s.group=w.group;
+    s.focus=act==='word'?i:-1;
+    if(w)s.group=w.group;
     $$('.sentence').forEach(v=>v.classList.toggle('focus',+v.dataset.group===s.group));
     $$('[data-word]').forEach(v=>v.classList.toggle('chosen',+v.dataset.word===s.focus));
     $('#focusView').innerHTML=focusView(s);
+    showWaves(s);
+    if(innerWidth<=820&&!phrasePlay)$('#focusView').scrollIntoView({block:'nearest'});
     if(act==='phraseFocus')return;
     const g=s.a.groups[w.group];
-    if(w.short||w.end-w.start<.08)return play(el,[clipAudio(g.start,g.end)]);
+    if(phrasePlay)return play(el,[clipAudio(g.start,g.end)]);
+    if(w.inserted&&g.lo===g.hi)return;
+    if(w.short||w.inserted||w.end-w.start<.085)return play(el,[clipAudio(g.start,g.end)]);
     return play(el,[clipAudio(w.start,w.end)]);
   }
-  if(act==='gap'){
-    const gap=s.a.flow.unknown[i];return play(el,[clipAudio(Math.max(0,gap.a-.75),gap.b+.75)]);
-  }
-  if(act==='compareRow'){
-    const d=s.a.diff,row=d.rows[i],ws=s.a.words;
-    const start=ws[Math.max(0,row.wi-1)].start;
-    const end=ws[Math.min(ws.length-1,row.wi+row.wspan)].end;
-    const sample=tokens(s.reference).slice(Math.max(0,row.ri-1),row.ri+row.rspan+1).map(t=>t.word).join(' ');
-    return play(el,compareItems(clipAudio(start,end),demo(sample)));
+  if(act==='hearPhrase'){
+    const g=s.a.groups[s.a.words[i].group];
+    return play(el,compareItems(clipAudio(g.start,g.end),demo(g.text)));
   }
   if(act==='takePlay'){
     const r=s.report.takes.find(v=>v.id===el.dataset.id);
     return play(el,[{blob:r.wav,label:'我的跟读'}]);
   }
-  if(act==='compareLast'||act.endsWith('Task')){
-    const t=activeTask(),takes=s.report.takes.filter(r=>r.task.key===t.key&&r.task.text===t.text);
-    const latest=takes.at(-1);
-    if(act==='compareLast')return play(el,[{blob:takes.at(-2).wav,label:'上次跟读'},{blob:latest.wav,label:'本次跟读'}],s.loop);
-    if(act==='demoTask')return play(el,[demo(t.text)],s.loop);
-    if(act==='origTask')return play(el,[clipAudio(t.start,t.end)],s.loop);
-    return play(el,compareItems(latest?{blob:latest.wav,label:'本次跟读'}:clipAudio(t.start,t.end),demo(t.text)),s.loop);
+  if(act==='origTask'){
+    const t=activeTask();
+    return play(el,[clipAudio(t.start,t.end)],s.loop);
   }
-  const t=pairFor(kind,i);
-  if(act==='demo')return play(el,[demo(t.text)]);
-  const mine=clipAudio(t.start,t.end);
-  return play(el,act==='ab'?compareItems(mine,demo(t.text)):[mine]);
+  if(act==='compareLast'){
+    const t=activeTask(),takes=s.report.takes.filter(r=>r.task.key===t.key&&r.task.text===t.text);
+    return play(el,[{blob:takes.at(-2).wav,label:'上次跟读'},{blob:takes.at(-1).wav,label:'本次跟读'}],s.loop);
+  }
 }
 
 function confirmRemove(id,take){
@@ -330,7 +343,7 @@ function confirmRemove(id,take){
   const r=s.rows.find(row=>row.id===id);
   modal(take?'删除本次跟读？':'删除分析记录？','<p>'+(take?'这一遍的录音和分数将一起删除。':'将删除“'+esc(r?.title)+'”的录音、文稿和全部跟读记录。')+'删除后无法恢复。</p><div class="actions">'+button('close','取消','','sub')+button(take?'deleteTake':'delete','确认删除','Trash2','danger','data-id="'+esc(id)+'"')+'</div>');
 }
-const audioActions=new Set(['preview','play','demoAll','demoRef','demo','mine','ab','gap','abTask','demoTask','origTask','takePlay','compareLast','word','phraseFocus','compareRow']);
+const audioActions=new Set(['preview','play','demoAll','demoRef','demo','mine','ab','hearPhrase','origTask','takePlay','compareLast','word','phraseFocus']);
 async function act(el){
   const {act:name,index,kind,id}=el.dataset;
   const i=Number(index);
@@ -364,11 +377,23 @@ async function act(el){
     case 'tab':return tab(el.dataset.tab);
     case 'practice':return selectTask(exercise(s.a,kind,i));
     case 'task':return selectTask(taskList(s)[i]);
-    case 'pronFilter':s.pronFilter=el.dataset.filter;return tab('pron',false);
+    case 'reloadWave':return showWaves(s);
+    case 'editWord':
+      modal('校对单词',editDialog(s,i));$('#correctedWord').select();return;
+    case 'saveWord':{
+      const word=checkText($('#correctedWord').value,false);
+      const ws=s.a.words;
+      const updated=ws.map((w,k)=>(k===i?word.replace(/[.,!?:;…]+$/,''):w.display)+w.mark).join(' ');
+      if(word===ws[i].display)return close();
+      return updateWords(s.reference,updated);
+    }
+    case 'useInitial':
+      $('#edited').value=(s.report.initialWords||s.report.raw.firstWords).map(w=>w.word).join(' ');
+      return;
     case 'editText':return modal('文稿校对',editDialog(s));
     case 'saveEdit':return updateWords(s.reference,checkText($('#edited').value,false));
     case 'revert':return updateWords(s.reference,'');
-    case 'editRef':case 'cancelRef':s.editRef=name==='editRef';$('#pane').innerHTML=pane(s);return;
+    case 'editRef':case 'cancelRef':s.editRef=name==='editRef';$('#pane').innerHTML=pane(s);showWaves(s);return;
     case 'saveRef':return updateWords(checkText($('#refUpdate').value,false),s.report.manual);
     case 'removeRef':return updateWords('',s.report.manual);
     case 'copyText':
@@ -379,6 +404,9 @@ async function act(el){
     case 'stop':return;
   }
 }
+document.addEventListener('toggle',e=>{
+  if(e.target.matches('details.issue')&&!e.target.open&&e.target.contains(activityBtn))stop();
+},true);
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-act]');
   if(el){e.preventDefault();act(el).catch(feedback)}
@@ -398,7 +426,7 @@ document.addEventListener('input',e=>{
   }
 });
 async function change(el){
-  if(el.id==='voice'){stop();s.voice=el.value}
+  if(el.id==='voice'){stop();s.voice=el.value;showWaves(s)}
   if(el.id==='rate'){s.rate=+el.value;changeRate(s.rate)}
   if(el.id==='loop'){s.loop=el.checked;if(!s.loop)stop()}
   if(el.id==='audio-file')return loadClip(el.files[0],filePurpose==='take');

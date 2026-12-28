@@ -1,5 +1,6 @@
 import * as ort from './runtime/ort.js';
 import {RATE, clamp, prepare, windows, fbank, toWav, pitchTrace} from './signal.js';
+import {secondPass,reconcile,reviewRanges} from './review.js';
 
 ort.env.wasm.numThreads=1;
 ort.env.wasm.proxy=false;
@@ -7,7 +8,7 @@ ort.env.wasm.wasmPaths={wasm:new URL('./runtime/ort-wasm-simd-threaded.wasm',imp
 ort.env.logLevel='error';
 const sessions={},voices={};
 const cacheName='echolab-models-v1';
-let config,lexicon,tokenizer;
+let config,lexicon,tokenizer,reviewVocab;
 let current=0;
 function report(phase,fraction,detail=''){
   postMessage({id:current,phase,fraction:clamp(fraction,0,1),detail});
@@ -128,24 +129,64 @@ async function dictionary(text){
   const words=new Set(text.toLowerCase().replace(/[’‘]/g,"'").match(/[a-z]+(?:'[a-z]+)*/g)||[]);
   return Object.fromEntries([...words].filter(w=>Object.hasOwn(lexicon,w)).map(w=>[w,lexicon[w]]));
 }
+async function review(x,blocks,first){
+  const ranges=reviewRanges(blocks).map(([a,b])=>({
+    a,b,words:first.filter(w=>w.at>=a&&(w.at<b||b===blocks.at(-1)[1]))
+  }));
+  if(!ranges.some(r=>r.words.length>=3))return {rawWords:first,review:'short'};
+  const rawWords=[];
+  let refined=0,attempted=0;
+  try{
+    report('准备上下文复核',.33,'首次使用会下载约 46 MB');
+    const encoder=await session('context',p=>report('准备上下文复核',.33+.04*p));
+    const decoder=await session('language',p=>report('准备上下文复核',.37+.08*p));
+    if(!reviewVocab)reviewVocab=JSON.parse(new TextDecoder().decode(await load('pieces')));
+    for(const [i,{a,b,words}] of ranges.entries()){
+      if(words.length<3){rawWords.push(...words);continue}
+      attempted++;
+      const detail='第 '+(i+1)+' / '+ranges.length+' 段';
+      const update=n=>report('结合上下文复核英文',.45+.15*(i+n)/ranges.length,detail);
+      update(0);
+      // Independent channel: unmodified PCM, without the first-pass noise gate.
+      const context=await secondPass(x.subarray(Math.round(a*RATE),Math.round(b*RATE)),ort,encoder,decoder,reviewVocab,update);
+      const options=await dictionary([...words,...context].map(w=>w.word).join(' '));
+      const merged=reconcile(words,context,options);
+      if(merged.accepted)refined++;
+      rawWords.push(...merged.words);
+    }
+    if(rawWords.length!==first.length||!refined)return {rawWords:first,review:'uncertain'};
+    return {rawWords,firstWords:first,review:refined===attempted?'done':'partial'};
+  }catch(e){
+    console.warn('Context review unavailable',e.message);
+    return {rawWords:first,review:'failed'};
+  }finally{
+    // Leave headroom for the phoneme and speech synthesis models on mobile.
+    for(const key of ['context','language']){
+      const model=sessions[key];
+      delete sessions[key];
+      if(model)try{await model.release()}catch{}
+    }
+  }
+}
 async function analyze(x,reference){
   report('检查录音',.01);
   const {quality,data,energy,gaps}=prepare(x);
   const blocks=windows(data.length,gaps,energy).filter(([a,b])=>b>quality.start&&a<quality.end&&energy.slice(Math.floor(a*100),Math.floor(b*100)).some(e=>e>.0008));
   const slice=(a,b)=>data.subarray(Math.round(a*RATE),Math.round(b*RATE));
-  const rawWords=[],events=[];
+  const first=[],events=[];
   report('准备英语转写',.04);
   for(const name of ['encoder','decoder','joiner'])await session(name,n=>report('准备英语转写',name==='encoder'?.04+n*.18:.225,'首次使用会下载模型'));
   for(const [i,[a,b]] of blocks.entries()){
-    report('生成英文文稿',.24+.25*i/blocks.length,'第 '+(i+1)+' / '+blocks.length+' 段');
-    rawWords.push(...await transcribe(slice(a,b),a));
+    report('定位英文单词',.24+.09*i/blocks.length,'第 '+(i+1)+' / '+blocks.length+' 段');
+    first.push(...await transcribe(slice(a,b),a));
   }
-  if(!rawWords.length)throw Error('未识别到英文。请使用清晰的单人英语录音，检查音量后重试。');
-  report('匹配词典读音',.5);
-  const dict=await dictionary(rawWords.map(w=>w.word).join(' ')+' '+reference);
+  if(!first.length)throw Error('未识别到英文。请使用清晰的单人英语录音，检查音量后重试。');
+  const transcription=await review(x,blocks,first);
+  report('匹配词典读音',.6);
+  const dict=await dictionary([...first,...transcription.rawWords].map(w=>w.word).join(' ')+' '+reference);
   let acousticError=false;
   try{
-    await session('phones',n=>report('加载发音分析模型',.51+n*.2,'首次使用会下载模型'));
+    await session('phones',n=>report('加载发音分析模型',.61+n*.1,'首次使用会下载模型'));
     for(const [i,[a,b]] of blocks.entries()){
       report('定位元音、辅音与词尾',.71+.26*i/blocks.length,'第 '+(i+1)+' / '+blocks.length+' 段');
       events.push(...await acoustic(slice(a,b),a));
@@ -155,7 +196,7 @@ async function analyze(x,reference){
     events.length=0;acousticError=true;
   }
   report('核对停顿和节奏',.98);
-  return {rawWords,events,quality,gaps,dict,acousticError,energy:Float32Array.from(energy),pitch:pitchTrace(data,energy)};
+  return {...transcription,events,quality,gaps,dict,acousticError,energy:Float32Array.from(energy),pitch:pitchTrace(data,energy)};
 }
 function sentences(text){
   const out=[];
@@ -187,7 +228,7 @@ async function readAloud(text,voice){
     const ids=[0,...[...words.join(' ')].map(ch=>tokenizer.get(ch)).filter(id=>id!=null),0];
     if(ids.length<4||ids.length>480)throw Error('请缩短朗读片段后再试。');
     const idx=Math.min(s.length,style.length/256-1)*256;
-    const {waveform}=await reader.run({input_ids:int(ids,[1,ids.length]),style:float(style.slice(idx,idx+256),[1,256]),speed:float(Float32Array.of(.8),[1])});
+    const {waveform}=await reader.run({input_ids:int(ids,[1,ids.length]),style:float(style.slice(idx,idx+256),[1,256]),speed:float(Float32Array.of(1),[1])});
     const samples=waveform.data;
     // The model can append a spurious attack after the final word. Trim only
     // after a quiet release so short speech and /s/ endings remain audible.

@@ -98,7 +98,7 @@ let rate=1;
 const synthetic=new Map();
 export const currentRate=()=>rate;
 export function changeRate(n){
-  rate=clamp(n,.5,1.6);if(active)active.audio.playbackRate=rate;
+  rate=clamp(n,.5,1.6);if(active?.item.main)active.audio.playbackRate=rate;
 }
 export function stop(){
   generation++;
@@ -110,24 +110,36 @@ export function jump(t){
   if(active?.item.main)active.audio.currentTime=t;
 }
 export function playing(){return sequenceId}
-async function synth(item,id,progress){
-  const key=item.voice+'|'+item.text;
-  if(!synthetic.has(key)){
-    const audio=await execute('tts',{text:item.text,voice:item.voice},p=>{
-      if(id===generation)progress?.(p);
+// Drawing and playback use the very same WAV. Multiple rapid clicks share
+// one synthesis job, and a failed or cancelled job can always be retried.
+export function demoAudio(text,voice='bella',onProgress){
+  const key=voice+'|'+text;
+  let entry=synthetic.get(key);
+  if(!entry){
+    const listeners=new Set();
+    entry={listeners};
+    entry.promise=execute('tts',{text,voice},p=>listeners.forEach(fn=>fn(p))).then(audio=>{
+      entry.done=true;listeners.clear();
+      for(const [name,v] of synthetic){
+        if(synthetic.size<=16)break;
+        if(v.done&&name!==key)synthetic.delete(name);
+      }
+      return audio;
+    },e=>{
+      if(synthetic.get(key)===entry)synthetic.delete(key);
+      listeners.clear();throw e;
     });
-    if(id!==generation)throw cancelError();
-    if(synthetic.size>=12)synthetic.delete(synthetic.keys().next().value);
-    synthetic.set(key,audio);
+    synthetic.set(key,entry);
   }
-  return synthetic.get(key);
+  if(onProgress&&!entry.done)entry.listeners.add(onProgress);
+  return entry.promise;
 }
 function playOne(blob,item,onTick){
   return new Promise((res,rej)=>{
     const obj=URL.createObjectURL(blob);
     const audio=new Audio(obj);
     audio.preservesPitch=true;
-    audio.playbackRate=rate;
+    audio.defaultPlaybackRate=audio.playbackRate=item.main?rate:1;
     let frame,done=false;
     const finish=e=>{
       if(done)return;
@@ -159,7 +171,9 @@ export async function playQueue(key,items,{onTick,onPart,onProgress,loop=false}=
       for(const item of items){
         if(id!==generation)throw cancelError();
         onPart?.(item);
-        const audio=item.text?await synth(item,id,onProgress):item.blob;
+        const audio=item.text?await demoAudio(item.text,item.voice,p=>{
+          if(id===generation)onProgress?.(p);
+        }):item.blob;
         if(id!==generation)throw cancelError();
         await playOne(audio,item,onTick);
         if(items.length>1||loop)await new Promise(r=>setTimeout(r,300));

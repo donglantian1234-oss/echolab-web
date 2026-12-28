@@ -35,7 +35,7 @@ export function player(peaks,total,rate=1){
   return '<div class="player">'+only('play','播放原录音','Play','','round primary')+'<div class="timeline">'+
   '<div class="track">'+shape+'<div class="wavePlayed">'+shape+'</div><input aria-label="播放位置" id="seek" type="range" min="0" max="'+total+'" value="0" step="0.01"></div>'+
   '<div class="playtime"><span id="now">00:00</span> / '+stamp(Math.ceil(total))+'</div></div>'+
-  '<label class="select speed"><select aria-label="播放速度" id="rate">'+[.65,.8,1,1.2,1.5].map(n=>'<option value="'+n+'" '+(rate===n?'selected':'')+'>'+n+'×</option>').join('')+'</select>'+icon('ChevronDown',14)+'</label></div>';
+  '<label class="select speed" title="仅调整整段原录音"><select aria-label="原录音播放速度" id="rate">'+[.65,.8,1,1.2,1.5].map(n=>'<option value="'+n+'" '+(rate===n?'selected':'')+'>'+n+'×</option>').join('')+'</select>'+icon('ChevronDown',14)+'</label></div>';
 }
 let timer;
 export function toast(message,error=false){

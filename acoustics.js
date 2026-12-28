@@ -64,7 +64,8 @@ function matchPhoneEvents(sequence,events){
   }
 }
 function outline(w,next,raw){
-  const variants=w.inserted?[]:(raw.dict[w.target||w.word]||[]).map(s=>s.split(' '));
+  const key=w.target||w.word;
+  const variants=w.inserted||!Object.hasOwn(raw.dict,key)?[]:raw.dict[key].map(s=>s.split(' '));
   const seq=variants[0]||[];
   const alts=variants.slice(1).filter(a=>a.length===seq.length);
   const start=Math.max(raw.quality.start-.13,w.at-.15);
@@ -89,7 +90,9 @@ function status(w,raw){
   w.detected=seen.length;
   if(raw.quality.noisy||raw.quality.clipped){w.reason='录音质量影响判断';return}
   if(w.short){w.reason='放入短语一起听';return}
+  if(w.disputed){w.reason='两次识别有分歧，暂不评发音';return}
   if(w.manual&&!w.target){w.reason='已手动校对，建议重录验证';return}
+  if(!w.confirmed&&w.conf<.46&&!w.target){w.reason='转写不够确定，暂不评发音';return}
   if(seen.length/list.length<.7||!seen.some(x=>x.vowel&&x.hit)||!first.event||first.event.c<.31){
     w.reason='可对比的声音偏少';return;
   }
@@ -114,7 +117,13 @@ function status(w,raw){
   }
   if(w.target&&!last.hit){w.reason='转写与目标有差异，先对听词尾';return}
   const weight=seen.map(x=>x.hit?1:vowelVariants.has(x.code+' '+x.event.p)?.7:x.event.c<.72?.52:0);
-  if(seen.length<list.length&&weight.every(v=>v===1)){w.reason='部分音尚未定位';return}
+  if(seen.length<list.length&&weight.every(v=>v===1)){
+    // A single unlocated interior sound in a long, independently confirmed
+    // word can support utterance coverage, never a perfect word score.
+    w.anchored=!!(w.confirmed&&!w.target&&list.length>=5&&seen.length===list.length-1&&
+      first.event?.c>=.6&&last.event?.c>=.6&&first.hit&&last.hit);
+    w.reason='部分音尚未定位';return;
+  }
   w.score=Math.round(100*avg(weight));
   w.reason=w.cues.length?'建议对听':w.score>=90?'清晰':'听听区别';
   if(w.stress?.heard)w.cues.push({tag:'重音',index:-1,stress:w.stress});
@@ -179,7 +188,7 @@ const moves={
 export function cueText(c){
   if(c.stress)return '词典主重音在第 '+c.stress.target+' 拍，这段的第 '+c.stress.heard+' 拍更突出。对听后试着换一次重心。';
   return '第 '+(c.index+1)+' 个音，参考 /'+c.expected+'/，录音更像 /'+c.heard+'/。'+
-    (moves[c.code]||(stops.has(c.code)?'短暂挡住气流，再自然接下一个音，避免多加元音。':'先听慢速示范，模仿这个音前后的过渡。'));
+    (moves[c.code]||(stops.has(c.code)?'短暂挡住气流，再自然接下一个音，避免多加元音。':'跟着示范，模仿这个音前后的过渡。'));
 }
 export function scorePhones(words,q){
   const eligible=words.filter(w=>!weak(w.word)&&!filler(w.word)&&!w.inserted);
@@ -188,9 +197,13 @@ export function scorePhones(words,q){
   const category=ps=>({total:ps.length,hit:ps.filter(p=>p.hit).length});
   const summary={available:used.length,eligible:eligible.length,vowels:category(sample.filter(p=>p.vowel)),
     consonants:category(sample.filter(p=>!p.vowel)),tails:category(used.filter(w=>!w.phones.at(-1).vowel).map(w=>w.phones.at(-1))),
-    wordScore:null,grade:null,flags:used.filter(w=>w.cues.length)};
-  if(!used.length||q.noisy||q.clipped||used.length<eligible.length*.55)return summary;
-  summary.wordScore=Math.round(avg(used.map(w=>w.score)));
+    wordScore:null,grade:null,flags:used.filter(w=>w.cues.length&&!w.target&&!w.manual&&!w.disputed&&w.end-w.start>=.085)};
+  if(!used.length||q.noisy||q.clipped)return summary;
+  // Practice scores and grade values still use only fully scored words.
+  // Partial words contribute neither successes nor corrections.
+  if(used.length>=eligible.length*.55)summary.wordScore=Math.round(avg(used.map(w=>w.score)));
+  const located=used.length+eligible.filter(w=>w.anchored).length;
+  if(located<eligible.length*.55||used.length<eligible.length*.5)return summary;
   if(used.length<3||sample.length<10||words.length<4)return summary;
   const ratio=avg(used.map(w=>w.score))/100;
   const cueRate=summary.flags.length/used.length;

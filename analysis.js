@@ -3,7 +3,7 @@ import {compare,corrected,tokens,weak,filler,sentence} from './text.js';
 import {sounds,scorePhones,base} from './acoustics.js';
 
 const splitAfter=new Set(['and','or','but','because','before','however','while','although','when','where','which','that','so','if','unless','as','then','until','yet']);
-const boundToNext=new Set("a an the of to for by at and or is be are was were will would have has had in on from that as with your our their my his its this any some can could should do does".split(' '));
+const boundToNext=new Set("a an the of to for by at and or is be are was were will would have has had in on from that as with your our their my his its this any some can could should do does i we you she he they it".split(' '));
 function pitchStats(start,end,trace){
   const points=Array.from(trace?.slice(Math.ceil(start*50),Math.floor(end*50))||[]).filter(Boolean);
   if(points.length<9)return null;
@@ -11,12 +11,14 @@ function pitchStats(start,end,trace){
   const semitones=12*Math.log2(pct(points.slice(-n),.5)/pct(points.slice(0,n),.5));
   return {trend:semitones<-2?'句尾略降':semitones>2?'句尾略升':'起伏较小',span:Math.round(12*Math.log2(pct(points,.9)/pct(points,.1)))};
 }
+const grounded=w=>!w.inserted&&!w.manual&&!w.disputed&&(w.confirmed||w.conf>=.46);
 function repeated(words){
   const marks=[];
   for(let i=1;i<words.length;i++){
     for(let k=Math.min(5,i,words.length-i);k>0;k--){
       const group=words.slice(i,i+k);
-      if(group.every((w,j)=>w.word===words[i-k+j].word&&!w.inserted&&!filler(w.word))&&!words[i-1].explicitEnd){
+      if(k===1&&['had','that','very','really','so','quite'].includes(group[0].word))continue;
+      if(group.every((w,j)=>w.word===words[i-k+j].word&&grounded(w)&&grounded(words[i-k+j])&&!filler(w.word))&&!words[i-1].explicitEnd){
         marks.push({index:i-k,end:i+k-1,phrase:group.map(w=>w.word).join(' ')});
         i+=k-1;break;
       }
@@ -35,7 +37,9 @@ function flow(ws,raw){
     const gaps=raw.gaps.filter(g=>g.a>=from-.075&&g.b<=to+.085&&g.a<w.end+.11&&g.b>n.start-.11);
     const gap=maxBy(gaps,g=>g.len);
     const len=gap?.len||0;
-    const fixed=!!w.mark||!!w.referenceEnd;
+    // Automatic ASR punctuation may be a consequence of a hesitation.
+    // A supplied boundary always takes precedence.
+    const fixed=!!w.referenceEnd||!!w.mark&&(w.editedBoundary||!boundToNext.has(w.word));
     const likelyEnd=!!fixed||(!boundToNext.has(w.word)&&splitAfter.has(n.word));
     const internal=!fixed&&!splitAfter.has(n.word)&&boundToNext.has(w.word);
     const usable=!w.inserted&&!n.inserted&&w.end>w.start&&n.end>n.start;
@@ -49,10 +53,13 @@ function flow(ws,raw){
   const silence=breaks.reduce((s,g)=>s+g.len,0);
   const runs=breaks.length+1;
   const counted=ws.filter(w=>!w.inserted);
-  const n=counted.length,reps=repeated(ws),fillers=ws.filter(w=>filler(w.word));
+  const usableVoice=!q.noisy&&!q.clipped;
+  const n=counted.length,reps=usableVoice?repeated(ws):[],fillers=usableVoice?ws.filter(w=>grounded(w)&&filler(w.word)):[];
   const articulation=Math.max(.1,span-silence);
   const rate=Math.round(n*60/span);
-  const rhythmRisk=visible.filter(p=>p.type==='check'&&p.located);
+  const rhythmRisk=visible.filter(p=>usableVoice&&p.type==='check'&&p.located&&
+    grounded(ws[p.i])&&grounded(ws[p.i+1])&&!filler(ws[p.i].word)&&!filler(ws[p.i+1].word)&&
+    !reps.some(r=>r.index<=p.i&&r.end>=p.i));
   const linked=new Set(visible.map(p=>p.gap));
   const unknown=breaks.filter(g=>!linked.has(g));
   const stops=rhythmRisk.length+fillers.length+reps.length;
@@ -82,7 +89,7 @@ function phrasing(ws,pairs,raw,manual){
     const w=ws[i],n=ws[i+1];
     const p=pairs[i];
     const size=i-start+1;
-    const boundary=w.mark||w.referenceEnd;
+    const boundary=w.explicitEnd;
     const left=ws.length-i-1;
     const linked=n&&(/^(up|out|off|away|down|of|over|into|in|about)$/.test(n.word)||weak(w.word)||boundToNext.has(w.word));
     const stop=!n||boundary||size>=3&&left>=2&&(
@@ -113,9 +120,9 @@ function target(type,lo,hi,ws,tag,action,custom=''){
 export function exercise(a,kind,index){
   const ws=a.words,w=ws[index];
   if(!w)return null;
-  if(kind==='word'&&(!weak(w.word)&&!filler(w.word))&&w.word.length>=3){
+  if(kind==='word'&&!w.short&&!w.inserted&&w.end-w.start>=.085){
     const tag=w.cues[0]?.tag||w.check||'单词';
-    const action=w.cues[0]?.expected?'听两次 /'+w.cues[0].expected+'/，先慢读，再自然读一遍。':
+    const action=w.cues[0]?.expected?'留意 /'+w.cues[0].expected+'/，跟示范读一遍，再自己读。':
       w.stress?'对听第 '+w.stress.target+' 个音节，先跟读，再独立读。':'对听开头和收尾，连起来读一遍。';
     return target('word',index,index,ws,tag,action);
   }
@@ -133,36 +140,48 @@ export function exercise(a,kind,index){
   if(lo===hi&&ws.length>1){if(ws[hi+1])hi++;else lo--}
   return target('phrase',lo,hi,ws,'短语','先听重音和换气位置，跟读一遍，再脱离示范复述。');
 }
-function tasks(a){
+// Every automatic exercise must map back to an actionable point in the
+// recording. Ordinary words and phrases stay available in the transcript.
+function priorities(a){
   const ws=a.words,f=a.flow,items=[];
-  function add(t){
-    if(!t||!t.text||t.end-t.start<.085||t.lo===t.hi&&weak(ws[t.lo].word)||items.some(x=>x.text===t.text))return;
-    items.push(t);
+  function add(task,category,focus,extra={}){
+    if(!task?.text||task.end-task.start<.085||task.lo===task.hi&&weak(ws[task.lo].word))return;
+    items.push({...task,category,focus,...extra});
   }
-  const issues=[...a.pron.flags].sort((x,y)=>x.score-y.score);
-  for(const item of issues.slice(0,3))add(exercise(a,'word',item.index));
-  for(const p of f.rhythmRisk)if(!f.reps.some(r=>r.index<=p.i&&r.end>=p.i))add(exercise(a,'link',p.i));
+  const flagged=[...a.pron.flags].sort((x,y)=>x.score-y.score||x.index-y.index);
+  for(const w of flagged)add(exercise(a,'word',w.index),'pron',[w.index]);
+  for(const p of [...f.rhythmRisk].sort((x,y)=>y.len-x.len)){
+    const t=exercise(a,'link',p.i);
+    add(t,'flow',[p.i,p.i+1],{tag:'词间停顿',gap:p.gap,label:p.label,
+      action:'先听停在哪里，再把这几个词一口气连起来。'});
+  }
   for(const rep of f.reps){
     const i=rep.index,lo=Math.max(0,i-2),hi=Math.min(ws.length-1,rep.end+2);
-    const clean=ws.slice(lo,hi+1).filter(w=>w.index<i||w.index>=i+(rep.end-i+1)/2);
-    if(clean.length>1)add(target('phrase',lo,hi,ws,'重复起句','先默想开头，听示范后把这段一次说完。',clean.map(w=>w.word).join(' ')));
+    const cut=i+(rep.end-i+1)/2;
+    const clean=ws.slice(lo,hi+1).filter(w=>w.index<i||w.index>=cut);
+    if(clean.length)add(target('phrase',lo,hi,ws,'重复起句','想好开头，跟着示范一遍说完。',clean.map(w=>w.word).join(' ')),
+      'flow',ws.slice(i,rep.end+1).map(w=>w.index),{label:rep.phrase});
   }
   for(const w of f.fillers){
     const lo=Math.max(0,w.index-2),hi=Math.min(ws.length-1,w.index+3);
-    const clean=ws.slice(lo,hi+1).filter(w=>!filler(w.word)).map(w=>w.word);
-    if(clean.length>1)add(target('phrase',lo,hi,ws,'填充音','停半拍想清楚，再平稳开口。',clean.join(' ')));
+    const clean=ws.slice(lo,hi+1).filter(t=>!filler(t.word)).map(t=>t.word);
+    if(clean.length)add(target('phrase',lo,hi,ws,'填充音','先想好下一小段，再连起来说。',clean.join(' ')),'flow',[w.index],{label:w.word});
   }
-  for(const g of a.groups){
-    if(items.length>=4)break;
-    if(f.reps.some(r=>r.index>=g.lo&&r.index<=g.hi)||f.fillers.some(w=>w.index>=g.lo&&w.index<=g.hi))continue;
-    if(g.hi>g.lo)add(exercise(a,'phrase',g.lo));
-  }
-  for(const p of f.pairs.filter(p=>p.link&&p.usable&&p.type!=='boundary'&&p.len<.25)){
-    if(items.length>=5)break;
-    add(exercise(a,'link',p.i));
-  }
-  if(!items.length)add(exercise(a,'word',0));
   return items;
+}
+
+// Text discrepancies are for listening and editing, never pronunciation flags.
+// If no audio was aligned, use the adjacent context, never a made-up word clip.
+export function differenceClip(a,row){
+  const {words,reference}=a;
+  const ref=tokens(reference);
+  const context=!row.wspan||!row.rspan||words[row.wi]?.short||words[row.wi]?.inserted;
+  const lo=Math.max(0,row.wi-(context?1:0));
+  const hi=Math.min(words.length-1,row.wi+row.wspan-1+(context?1:0));
+  const text=ref.slice(Math.max(0,row.ri-(context?1:0)),row.ri+row.rspan+(context?1:0)).map(t=>t.word).join(' ');
+  if(!text||!words[lo]||!words[hi]||words[hi].end-words[lo].start<.085||
+     !words.slice(lo,hi+1).some(w=>!w.inserted))return null;
+  return {start:words[lo].start,end:words[hi].end,text,context};
 }
 export function analyze(raw,reference='',manual=''){
   const words=corrected(raw.rawWords,manual);
@@ -183,15 +202,19 @@ export function analyze(raw,reference='',manual=''){
       if(raw.dict[t]&&((!raw.dict[w.word]&&similar)||(short&&(similar||words.length===1))))w.target=t;
     }
   }
-  for(const w of words)w.explicitEnd=w.mark||w.referenceEnd;
+  for(const w of words){
+    w.editedBoundary=!!manual&&w.mark!==raw.rawWords[w.rawIndex]?.mark;
+    w.explicitEnd=w.referenceEnd||w.mark&&(w.editedBoundary||!boundToNext.has(w.word));
+  }
   sounds(words,raw);
   const pron=scorePhones(words,raw.quality);
   const timing=flow(words,raw);
   const groups=phrasing(words,timing.pairs,raw,manual);
   const transcript=sentence(words);
   const result={words,pron,flow:timing,groups,reference,manual,diff,originalDiff,transcript,quality:raw.quality,
-    suspect:words.filter(w=>w.conf<.46||w.target||!w.phones.length&&!w.manual),acousticError:raw.acousticError};
-  result.tasks=tasks(result);
+    suspect:words.filter(w=>!w.manual&&!w.confirmed&&(w.checkText||w.disputed&&!w.refined||!w.refined&&w.conf<.46||
+      !w.phones.length||w.target)),acousticError:raw.acousticError};
+  result.tasks=priorities(result);
   return result;
 }
 function nearSpelling(a,b){

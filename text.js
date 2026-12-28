@@ -80,7 +80,7 @@ export function sentence(words){
   }).join(' ');
 }
 export function corrected(raw,text){
-  if(!text)return raw.map((w,i)=>({...w,index:i,rawIndex:i,display:w.word,mark:''}));
+  if(!text)return raw.map((w,i)=>({...w,index:i,rawIndex:i,display:w.word,mark:w.mark||''}));
   const ts=tokens(text);
   if(!ts.length)throw Error('请在文稿中填写英文单词。');
   const rows=compare(raw,ts,false).rows;

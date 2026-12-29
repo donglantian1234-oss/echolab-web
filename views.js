@@ -4,7 +4,7 @@ export function historyList(rows,recent=false){
   if(!rows.length)return '<div class="empty"><span class="empty-icon">'+icon('History',25)+'</span><div><b>'+(recent?'还没有分析记录':'暂无符合条件的记录')+'</b><p>'+(recent?'完成分析后，可以在这里回听录音、查看报告或继续练习。':'尝试其他关键词，或上传一段新录音。')+'</p></div></div>';
   return '<div class="historyList">'+rows.map(r=>'<article class="history-row"><button class="rowOpen" data-act="open" data-id="'+esc(r.id)+'">'+
     '<span class="fileicon">'+icon('FileAudio',23)+'</span><span class="grow"><b>'+esc(r.title)+'</b><small>'+date(r.time)+'　·　'+stamp(Math.ceil(r.duration))+'　·　'+r.words+' 词'+(r.temporary?'　·　仅本次可用':'')+'</small></span>'+
-    '<span class="historyStats"><span>发音 <b>'+val(r.pron,'/5')+'</b></span><span>流利度 <b>'+val(r.flow,'/5')+'</b></span><span>准确度 <b>'+val(r.accuracy,'%')+'</b></span></span>'+
+    '<span class="historyStats"><span>发音 <b>'+(r.stale?'打开更新':val(r.pron,'/5',r.checks?'待核对':'—'))+'</b></span><span>流利度 <b>'+val(r.flow,'/5')+'</b></span><span>准确度 <b>'+val(r.accuracy,'%')+'</b></span></span>'+
     '<span class="count">'+(r.takes?'练习 '+r.takes+' 次':'查看分析')+'</span></button>'+only('remove','删除这份分析','Trash2','data-id="'+esc(r.id)+'"','flat trash')+'</article>').join('')+'</div>';
 }
 export function home(s){
@@ -53,6 +53,7 @@ export function guide(){
     '<p><b>流利度</b>　从实际开口到结束统计语速、连续低能量间隔、转写中的重复和填充音。结合原文标点与上下文，区分自然换气和短语中的中断。转写模型可能会省略口头填充音。</p>'+
     '<p><b>原文准确度</b>　有原文时，按顺序核对说出的词。用 1 减去漏读、替换和多读合计占原文词数的比例，最低为 0%。忽略标点、大小写，并归并部分英美拼写和常见数字形式。它只表示文字匹配程度，不判断自由发言的观点、语法或内容质量。</p>'+
     '<p><b>转写与对听</b>　先定位单词，再用英文模型结合上下文复核语段。单词和过短的片段采用基础识别。两次识别有分歧的词不评发音。示范按当前文本以常速合成，波形使用相同时间刻度，振幅分别归一化。形状和时长差异本身不计分。</p>'+
+    '<p><b>待核对</b>　词中疑似多了一个音，或同一词的收尾多次难以区分时，提供常速对听。橙点只标在有声音依据的一侧。可切换相近词形，示范与跟读会一起更新，文稿和原文准确度保持不变。关键音无法定位时不打词分，剩余词达到最高档但仍有待核对片段时，暂不分档。</p>'+
     '<p><b>何时留空</b>　发音分档至少需 4 个词、3 个可评分实词和 10 个音。可定位实词需占 55%，可评分实词至少占一半。长词中间有一个音不确定时，经两次识别确认且首尾清楚，只计入定位覆盖。流利度分档至少需 4 个词和 1.1 秒有效语段。明显噪声、削波或证据不足时会保留文稿和回放。</p>'+
     '<p>0–100 的词分和跟读分、250 毫秒的停顿阈值均为本工具的练习指标。自动分析无法完整判断听者理解程度、所有重音和语义边界。分档尚未用教师标注录音校准。</p>'+
     '<a href="'+guideURL+'" target="_blank" rel="noopener noreferrer">查看 Pearson 官方评分指南第 45–46 页</a></div>';

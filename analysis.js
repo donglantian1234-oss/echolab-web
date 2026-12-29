@@ -1,6 +1,6 @@
 import {avg,clamp,maxBy,pct} from './signal.js';
 import {compare,corrected,tokens,weak,filler,sentence} from './text.js';
-import {sounds,scorePhones,base} from './acoustics.js';
+import {sounds,scorePhones,base,ipa} from './acoustics.js';
 
 const splitAfter=new Set(['and','or','but','because','before','however','while','although','when','where','which','that','so','if','unless','as','then','until','yet']);
 const boundToNext=new Set("a an the of to for by at and or is be are was were will would have has had in on from that as with your our their my his its this any some can could should do does i we you she he they it".split(' '));
@@ -117,6 +117,55 @@ function target(type,lo,hi,ws,tag,action,custom=''){
   return {key:type+'-'+lo+'-'+hi,type,lo,hi,start:list[0].start,end:list.at(-1).end,
     text:custom||list.map(w=>w.target||w.word).join(' '),tag,action};
 }
+// Only look up related noun forms for an existing acoustic concern.
+// A spelling rule alone cannot create an issue or a demonstration.
+function possibleForms(word){
+  if(word.length<5)return [];
+  const pairs=[['a','on'],['a','um'],['is','es'],['us','i']];
+  return pairs.flatMap(([x,y])=>word.endsWith(x)?[word.slice(0,-x.length)+y]:
+    word.endsWith(y)?[word.slice(0,-y.length)+x]:[]);
+}
+export function missingForms(a,dict){
+  return [...new Set(a.pron.checks.filter(w=>w.review.ending).flatMap(w=>possibleForms(w.word)))]
+    .filter(key=>!Object.hasOwn(dict,key));
+}
+export function extendForms(a,dict){
+  for(const task of a.tasks){
+    if(task.review)task.forms=reviewExercise(a,a.words[task.lo],dict).forms;
+  }
+}
+function reviewExercise(a,w,dict){
+  const {extra,ending}=w.review;
+  const options=[w.word,w.referenceForm,w.target,w.originalForm,w.alternative,...(ending?possibleForms(w.word):[])];
+  const forms=[];
+  for(const text of new Set(options)){
+    if(!text||!Object.hasOwn(dict,text))continue;
+    const phones=dict[text][0].split(' ');
+    if(text!==w.word&&text!==w.referenceForm&&text!==w.target&&text!==w.originalForm){
+      const shared=Math.max(3,Math.min(phones.length,w.phones.length)-2);
+      if(!phones.slice(0,shared).every((p,i)=>base(p)===w.phones[i]?.code))continue;
+      if(base(phones.at(-1))===w.phones.at(-1).code)continue;
+    }
+    forms.push({text,tail:ipa(phones.at(-1))});
+  }
+  const next=a.words[w.index+1];
+  const follow=ending&&next&&!next.inserted&&!next.manual&&next.word.length<=8&&!w.explicitEnd&&
+    a.flow.pairs[w.index].len<.25&&next.end>w.end?next.word:'';
+  const hint=extra?'在 /'+w.phones[extra.after].symbol+'/ 和 /'+w.phones[extra.after+1].symbol+
+    '/ 之间，录音里像是多了一声 /'+ipa(extra.p)+'/。':
+    '这个词的收尾没能单独定位。'+(follow?'连着后面的 “'+follow+'” 一起听。':'对听最后一个音节。');
+  const lead=extra?.p==='M'&&w.phones[extra.after+1].code==='N'?
+    '先把双唇稍微分开，舌尖抵住上齿龈发 /n/。听一遍开头，再跟读整词。':'';
+  const task=target('word',w.index,w.index,a.words,extra?'词中待核对':'词尾待核对','');
+  return selectForm({...task,review:true,forms,follow,hint,lead,marker:extra?.t},w.referenceForm||w.target||w.word);
+}
+export function selectForm(task,text){
+  const chosen=task.forms.find(f=>f.text===text);
+  if(!chosen)return task;
+  const action=task.lead||(task.marker!=null?'听清词中两个音怎样过渡，跟读时直接接到下一拍。':
+    '先听最后一个音节，跟着示范用 /'+chosen.tail+'/ 收尾，再独立读一遍。');
+  return {...task,text,action};
+}
 export function exercise(a,kind,index){
   const ws=a.words,w=ws[index];
   if(!w)return null;
@@ -142,7 +191,7 @@ export function exercise(a,kind,index){
 }
 // Every automatic exercise must map back to an actionable point in the
 // recording. Ordinary words and phrases stay available in the transcript.
-function priorities(a){
+function priorities(a,dict){
   const ws=a.words,f=a.flow,items=[];
   function add(task,category,focus,extra={}){
     if(!task?.text||task.end-task.start<.085||task.lo===task.hi&&weak(ws[task.lo].word))return;
@@ -150,6 +199,7 @@ function priorities(a){
   }
   const flagged=[...a.pron.flags].sort((x,y)=>x.score-y.score||x.index-y.index);
   for(const w of flagged)add(exercise(a,'word',w.index),'pron',[w.index]);
+  for(const w of a.pron.checks)add(reviewExercise(a,w,dict),'pron',[w.index]);
   for(const p of [...f.rhythmRisk].sort((x,y)=>y.len-x.len)){
     const t=exercise(a,'link',p.i);
     add(t,'flow',[p.i,p.i+1],{tag:'词间停顿',gap:p.gap,label:p.label,
@@ -201,10 +251,19 @@ export function analyze(raw,reference='',manual=''){
     if(row.kind==='changed'&&row.rspan===1&&row.wspan===1&&!w.manual){
       const t=script[row.ri].word;
       const short=words.length<=3,similar=nearSpelling(w.word,t);
+      if(Object.hasOwn(raw.dict,t)&&similar&&t.slice(0,3)===w.word.slice(0,3))w.referenceForm=t;
       if(raw.dict[t]&&((!raw.dict[w.word]&&similar)||(short&&(similar||words.length===1))))w.target=t;
     }
   }
   for(const w of words){
+    // A learner can correct a closely related ending in the transcript.
+    // Preserve the listening evidence only when it still lines up with
+    // the same source word. Manual changes never earn a pronunciation score.
+    if(w.manual&&!w.inserted){
+      const original=raw.rawWords[w.rawIndex]?.word;
+      if(original&&Object.hasOwn(raw.dict,original)&&
+          (possibleForms(original).includes(w.word)||w.alternative===w.word))w.originalForm=original;
+    }
     w.editedBoundary=!!manual&&w.mark!==raw.rawWords[w.rawIndex]?.mark;
     w.explicitEnd=w.referenceEnd||w.mark&&(w.editedBoundary||!boundToNext.has(w.word));
   }
@@ -216,7 +275,7 @@ export function analyze(raw,reference='',manual=''){
   const result={words,pron,flow:timing,groups,reference,manual,diff,originalDiff,transcript,quality:raw.quality,
     suspect:words.filter(w=>!w.manual&&!w.confirmed&&(w.checkText||w.disputed&&!w.refined||!w.refined&&w.conf<.46||
       !w.phones.length||w.target)),acousticError:raw.acousticError};
-  result.tasks=priorities(result);
+  result.tasks=priorities(result,raw.dict);
   return result;
 }
 function nearSpelling(a,b){
@@ -232,10 +291,19 @@ export function practiceScore(a,t){
   const parts={phone:a.pron.wordScore,pause:null,score:null,coverage:a.diff?.accuracy??null};
   if(a.quality.noisy||a.quality.clipped||a.acousticError)return parts;
   if(t.type==='word'||needed===1){
-    if(count===1&&a.diff&&(a.diff.accuracy===100||w.target)&&!w.manual)parts.score=w.score;
+    if(count===1&&a.diff&&(a.diff.accuracy===100||w.target)&&!w.manual){
+      parts.score=w.score;
+      if(w.review?.extra)parts.hint=a.tasks.find(item=>item.review)?.hint;
+      else if(w.check==='词尾'||w.review?.ending){
+        const end=w.phones.at(-1).symbol;
+        parts.hint='这次还不能确定词尾 /'+end+'/。先对听最后一个音节，再按正常语速读完整个词。';
+      }
+    }
     return parts;
   }
   if(spoken.length!==needed||a.diff?.counts.lost||a.diff?.counts.added||a.diff?.counts.changed&&a.words.some((v,i)=>v.word!==tokens(t.text)[i]?.word&&!v.target))return parts;
+  // No full credit for the easy words around an unresolved practice target.
+  if(spoken.some(v=>!v.short&&v.score==null))parts.phone=null;
   // Use the same evidence as the report. Do not turn a natural boundary
   // or a weakly localized interval into an instruction to speak faster.
   const gaps=a.flow.pairs.filter(p=>p.located&&p.usable&&grounded(a.words[p.i])&&grounded(a.words[p.i+1]));

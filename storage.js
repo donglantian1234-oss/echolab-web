@@ -1,6 +1,7 @@
 // One origin-local database, never copied to a server. One transaction per save.
 const local=new Map();
 const summaries=new Map();
+const scoringVersion=2;
 let dbPromise;
 const database=()=>dbPromise??=new Promise((resolve,reject)=>{
   const req=indexedDB.open('echolab-speech-studio',1);
@@ -34,11 +35,27 @@ export async function history(){
   try{rows=await read('list')}catch{}
   const seen=new Map(rows.map(r=>[r.id,r]));
   summaries.forEach((v,k)=>seen.set(k,v));
-  return [...seen.values()].sort((a,b)=>b.updated-a.updated);
+  return [...seen.values()].sort((a,b)=>b.updated-a.updated).map(r=>({...r,stale:r.scoringVersion!==scoringVersion}));
+}
+function pronunciation(a){
+  return {scoringVersion,pron:a.pron.grade,checks:a.pron.checks.length};
+}
+// Upgrade just the index row after opening an old report. Never rewrite
+// its audio, timestamps, learner edits or takes, or undo another tab's save.
+export async function refreshGrade(row,a){
+  if(!row?.stale||row.temporary)return;
+  await change(list=>{
+    const request=list.get(row.id);
+    request.onsuccess=()=>{
+      const current=request.result;
+      if(current&&current.updated===row.updated&&current.scoringVersion==null)
+        list.put({...current,...pronunciation(a)});
+    };
+  });
 }
 export async function save(report,a){
   const info={id:report.id,title:report.title,time:report.time,updated:Date.now(),duration:a.quality.duration,
-    pron:a.pron.grade,flow:a.flow.grade,accuracy:a.diff?.accuracy,words:a.words.length,takes:report.takes.length,
+    ...pronunciation(a),flow:a.flow.grade,accuracy:a.diff?.accuracy,words:a.words.length,takes:report.takes.length,
     snippet:a.transcript.slice(0,190)};
   try{
     await change((list,reports)=>{list.put(info);reports.put(report)});

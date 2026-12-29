@@ -182,6 +182,17 @@ details[open]>summary>.ico{transform:rotate(180deg)}
 .issue>summary .pointScore+.ico{margin-left:4px}
 .issueBody{padding:16px 21px 20px}
 .microCue{font-size:15px;color:#455575;overflow-wrap:anywhere}
+.formPicker{display:flex;flex-wrap:wrap;align-items:center;gap:7px;color:var(--muted);font-size:13px;margin:14px 0}
+.formPicker span{margin-right:3px}
+.formPicker button{border-radius:9px;padding:8px 12px;min-height:38px;background:white;border:1px solid var(--line);overflow-wrap:anywhere;color:#54617f;font-size:14px}
+.formPicker button b{font-weight:580}
+.formPicker button small{display:block;font-size:12px;margin-top:3px}
+.issueHeader .voice .btn{display:none}
+.issueHeader .voice select{font-size:14px}
+.formPicker button[aria-pressed=true]{background:#eff2ff;color:#354fc9;border-color:#8799fc}
+.formPicker button:hover{border-color:var(--blue)}
+.focusBox .formPicker span{width:100%}
+.drillBox .formPicker{justify-content:center}
 .moreIssues>summary,.soundNotes>summary{color:var(--blue);font-size:14px;min-height:36px;gap:6px}
 .moreIssues>.issue,.soundNotes{margin-top:10px}
 .soundNotes>summary{width:fit-content}
@@ -232,6 +243,12 @@ details[open]>summary>.ico{transform:rotate(180deg)}
  .pairFooter .btn svg{width:15px}
 }
 @media(max-width:600px){
+ .issueHeader{gap:10px}
+ .issueHeader .inline{gap:7px}
+ .issueHeader .inline .btn,.issueHeader .voice select{font-size:13px}
+ .issueHeader .inline .btn{padding-inline:9px}
+ .formPicker span{width:100%}
+ .formPicker button{flex:1 1 100px;min-width:0;padding:6px 8px}
  .issue>summary{flex-wrap:wrap;padding:12px;gap:9px}
  .issue>summary b{font-size:17px}
  .issue>summary .when,.issue>summary .pointScore{font-size:12px}

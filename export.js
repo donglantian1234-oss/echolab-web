@@ -24,11 +24,14 @@ export function fullText(r,a){
   for(const [category,label] of [['pron','发音细节'],['flow','节奏与流利度']]){
     const issues=a.tasks.filter(t=>t.category===category);
     out.push('',label);
+    if(category==='pron')out.push('可评分 '+p.available+' / '+p.eligible+' 个实词'+
+      (p.checks.length?'，'+p.checks.length+' 处待核对，不计分。':''));
     if(!issues.length)out.push((category==='pron'?p:f).grade==null?'判断依据不足。':'未发现需要单独练习的位置。');
     for(const t of issues){
       const w=a.words[t.lo];
       out.push(timeLine(t.start,t.end)+'　'+t.tag+'　'+t.text);
-      if(category==='pron')out.push(...w.cues.map(cueText));
+      if(t.review)out.push(t.hint,...(t.forms.length>1?['转写 “'+w.word+'”　可对听 '+t.forms.map(f=>f.text+' /'+f.tail+'/').join('、')]:[]));
+      else if(category==='pron')out.push(...w.cues.map(cueText));
       else if(t.gap)out.push(t.label+' 之间约 '+t.gap.len.toFixed(2)+' 秒间隔');
       else out.push('对听 “'+t.label+'” 附近。');
       out.push(t.action);

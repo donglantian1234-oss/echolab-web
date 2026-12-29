@@ -60,7 +60,12 @@ function matchPhoneEvents(sequence,events){
       item.event=obs;
       item.hit=obs.p===item.code||item.accepted.includes(obs.p);
     }else if(op===1)i--;
-    else j--;
+    else{
+      // Backtracking used to discard every extra emission. Attach it to
+      // the next expected sound, never to a word boundary or to the score.
+      if(sequence[i])(sequence[i].before??=[]).unshift(events[j-1]);
+      j--;
+    }
   }
 }
 function outline(w,next,raw){
@@ -116,17 +121,71 @@ function status(w,raw){
     w.reason='收尾处可能有连读，建议对听';return;
   }
   if(w.target&&!last.hit){w.reason='转写与目标有差异，先对听词尾';return}
-  const weight=seen.map(x=>x.hit?1:vowelVariants.has(x.code+' '+x.event.p)?.7:x.event.c<.72?.52:0);
-  if(seen.length<list.length&&weight.every(v=>v===1)){
+  if(seen.length<list.length){
     // A single unlocated interior sound in a long, independently confirmed
     // word can support utterance coverage, never a perfect word score.
-    w.anchored=!!(w.confirmed&&!w.target&&list.length>=5&&seen.length===list.length-1&&
+    w.anchored=!!(!diffs.length&&w.confirmed&&!w.target&&list.length>=5&&seen.length===list.length-1&&
       first.event?.c>=.6&&last.event?.c>=.6&&first.hit&&last.hit);
     w.reason='部分音尚未定位';return;
   }
+  const weight=seen.map(x=>x.hit?1:vowelVariants.has(x.code+' '+x.event.p)?.7:x.event.c<.72?.52:0);
   w.score=Math.round(100*avg(weight));
   w.reason=w.cues.length?'建议对听':w.score>=90?'清晰':'听听区别';
   if(w.stress?.heard)w.cues.push({tag:'重音',index:-1,stress:w.stress});
+}
+
+// A CTC peak is a clue for listening, not proof of a mistake. Ignore glides,
+// releases, repeats and word boundaries. Require the same word on BOTH
+// sides of an extra sound, with no intervening alignment gaps.
+const internalSounds=new Set(['M','N','NG','F','V','S','Z','SH','TH','DH']);
+const located=p=>p?.event?.c>=.37;
+const aligned=p=>p?.hit&&located(p);
+function interiorExtra(list,variants){
+  for(let i=1;i<list.length;i++){
+    const left=list[i-1],right=list[i];
+    if(!aligned(left)||!aligned(right)||right.before?.length!==1)continue;
+    const e=right.before[0];
+    if(e.c<.9||!internalSounds.has(e.p)||left.event.p===e.p||right.event.p===e.p)continue;
+    if(Math.max(left.event.c,right.event.c)<.8||e.t-left.event.t<.018||right.event.t-e.t<.018||
+        e.t-left.event.t>.2||right.event.t-e.t>.2)continue;
+    if(variants.some(v=>v.split(' ').some((p,j)=>Math.abs(i-j)<=1&&base(p)===e.p)))continue;
+    return {p:e.p,t:e.t,after:i-1};
+  }
+}
+function listeningChecks(words,raw){
+  if(raw.acousticError||raw.quality.noisy||raw.quality.clipped)return;
+  const candidates=[],corroborated=new Set();
+  for(const w of words){
+    const list=w.phones;
+    if(w.short||w.inserted||(w.manual&&!w.originalForm)||w.end-w.start<.15||list.length<4||
+       (!w.confirmed&&!w.target&&w.conf<.46)||!aligned(list[0])||
+       !list.some(p=>p.vowel&&aligned(p))||
+       list.filter(aligned).length<Math.max(3,Math.ceil(list.length*.55)))continue;
+    const variants=raw.dict[w.target||w.word]||[];
+    const extra=interiorExtra(list,variants.slice(1));
+    const last=list.at(-1);
+    // When a word ends C-V-C with the same consonant, a single emission
+    // can align to either C. Do not assume that the last C was pronounced.
+    const ambiguous=!last.vowel&&list.length>=6&&last.code===list.at(-3).code&&
+      list.at(-2).vowel&&aligned(last)&&!located(list.at(-2))&&!located(list.at(-3))&&
+      !variants.slice(1).some(v=>v.split(' ').length<list.length);
+    const ending=!located(last)||ambiguous;
+    const key=w.target||w.word;
+    // A final /r/ can be absent across accents. Stops can also be
+    // unreleased. An ASR disagreement doesn't resolve either case.
+    const contrast=w.target&&w.target!==w.word?w.word:w.originalForm||w.referenceForm||w.alternative;
+    const distinctive=contrast&&!['R','ER'].includes(last.code)&&!stops.has(last.code)&&
+      raw.dict[contrast]?.some(v=>base(v.split(' ').at(-1))!==last.code);
+    const supported=!!(extra||ambiguous||ending&&distinctive);
+    if(supported&&ending)corroborated.add(key);
+    candidates.push({w,extra,ending,key,supported});
+  }
+  for(const {w,extra,ending,key,supported} of candidates){
+    if(!supported&&!(ending&&corroborated.has(key)))continue;
+    w.review={kind:extra?'inside':'ending',extra,ending};
+    w.reason='建议对听，暂不评分';
+    w.score=null;w.anchored=false;w.cues=[];
+  }
 }
 // Estimate adjacent cuts from independent acoustic events. Long quiet intervals
 // are removed from single-word clips, but preserved in sentence and pair clips.
@@ -172,6 +231,7 @@ export function sounds(words,raw){
   matchPhoneEvents(words.flatMap(w=>w.phones),raw.events);
   for(const w of words)status(w,raw);
   cuts(words,raw);
+  listeningChecks(words,raw);
 }
 const moves={
   N:'舌尖抵上齿龈，让气流从鼻腔出来，收尾不要再加元音。',
@@ -197,17 +257,21 @@ export function scorePhones(words,q){
   const category=ps=>({total:ps.length,hit:ps.filter(p=>p.hit).length});
   const summary={available:used.length,eligible:eligible.length,vowels:category(sample.filter(p=>p.vowel)),
     consonants:category(sample.filter(p=>!p.vowel)),tails:category(used.filter(w=>!w.phones.at(-1).vowel).map(w=>w.phones.at(-1))),
-    wordScore:null,grade:null,flags:used.filter(w=>w.cues.length&&!w.target&&!w.manual&&!w.disputed&&w.end-w.start>=.085)};
+    wordScore:null,grade:null,checks:eligible.filter(w=>w.review),
+    flags:used.filter(w=>w.cues.length&&!w.target&&!w.manual&&!w.disputed&&w.end-w.start>=.085)};
   if(!used.length||q.noisy||q.clipped)return summary;
   // Practice scores and grade values still use only fully scored words.
   // Partial words contribute neither successes nor corrections.
-  if(used.length>=eligible.length*.55)summary.wordScore=Math.round(avg(used.map(w=>w.score)));
+  if(!summary.checks.length&&used.length>=eligible.length*.55)summary.wordScore=Math.round(avg(used.map(w=>w.score)));
   const located=used.length+eligible.filter(w=>w.anchored).length;
   if(located<eligible.length*.55||used.length<eligible.length*.5)return summary;
   if(used.length<3||sample.length<10||words.length<4)return summary;
   const ratio=avg(used.map(w=>w.score))/100;
   const cueRate=summary.flags.length/used.length;
   const value=.8*ratio+.2*(1-cueRate);
+  // A suspected issue must neither be scored as a failure nor silently
+  // disappear behind a top grade computed from the remaining easy words.
+  if(summary.checks.length&&value>=.955)return summary;
   // Approximation for practice only. Do not infer unintelligibility from missing evidence.
   summary.grade=value>=.955?5:value>=.86?4:value>=.75?3:value>=.64?2:value>=.51?1:0;
   return summary;

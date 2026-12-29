@@ -29,6 +29,7 @@ export function report(s){
   const a=s.a,r=s.report;
   const note=(category,grade)=>{
     const count=a.tasks.filter(t=>t.category===category).length;
+    if(category==='pron'&&a.pron.checks.length===count&&count)return count+' 处待核对';
     return count?'建议对听 '+count+' 处':grade==null?'可比声音不足':'未发现明显问题';
   };
   return '<div class="reportHead"><div class="grow"><div class="eyebrow">'+button('history','练习记录','History','flat')+'<span> / </span> 口语分析</div>'+
@@ -89,11 +90,25 @@ function phonesDetail(w){
 }
 function issueHint(t,a){
   if(t.category==='pron'){
+    if(t.review)return esc(t.hint);
     const w=a.words[t.lo];
     return w.cues.map(c=>esc(cueText(c))).join(' ');
   }
   if(t.gap)return '“'+esc(t.label)+'” 之间约有 '+t.gap.len.toFixed(2)+' 秒间隔。'+t.action;
   return '回听 “'+esc(t.label)+'” 附近。'+t.action;
+}
+export function formPicker(t){
+  if(!t.review)return '';
+  if(t.forms.length<2)return '<span hidden data-options="'+t.lo+'"></span>';
+  return '<div class="formPicker" role="group" aria-label="选择示范和跟读目标">'+
+    '<span>示范与跟读</span>'+t.forms.map(f=>
+      '<button type="button" data-act="form" '+dIndex(t.lo)+' data-form="'+esc(f.text)+
+      '" aria-pressed="'+(f.text===t.text)+'"><b lang="en">'+esc(f.text)+'</b><small>词尾 /'+esc(f.tail)+'/</small></button>'
+      ).join('')+'</div>';
+}
+function contextButton(t){
+  return t.follow?button('hearNext','连着 '+esc(t.follow)+' 听','Volume2','flat',dIndex(t.lo)):
+    button('hearPhrase','听所在短语','Volume2','flat',dIndex(t.lo));
 }
 export function focusView(s){
   const a=s.a,w=a.words[s.focus],g=a.groups[s.group]||a.groups[0];
@@ -111,7 +126,7 @@ export function focusView(s){
     (w?button('editWord','校对这个词','PenLine','flat',dIndex(w.index)):'')+'</div>'+
     '<div class="focusPhrase" lang="en">'+esc(t.text)+'</div>'+
     (note?'<p>'+note+'</p>':'')+
-    (available?wavePair(t,practice):'<p>这段没有足够的原声可对听。</p>')+
+    formPicker(t)+(available?wavePair(t,practice+(t.follow?contextButton(t):'')):'<p>这段没有足够的原声可对听。</p>')+
     (direct&&t.type==='word'?phonesDetail(w):'')+
     (w?'<button class="mutedLine" data-act="phraseFocus">听所在短语</button>':'')+'</div>';
 }
@@ -130,20 +145,26 @@ function issueView(s,kind){
   }
   const rows=issues.map((t,i)=>{
     const w=a.words[t.lo];
-    const how=pron?[...new Set(w.cues.map(c=>c.tag))].join(' · '):t.tag;
+    const how=pron&&!t.review?[...new Set(w.cues.map(c=>c.tag))].join(' · '):t.tag;
     const index=a.tasks.indexOf(t);
-    const title=pron?t.text:a.words.slice(t.lo,t.hi+1).map(v=>v.word).join(' ');
-    const score=pron?val(w.score,' / 100'):t.gap?t.gap.len.toFixed(2)+' 秒':'';
-    const extra=pron?button('hearPhrase','听所在短语','Volume2','flat',dIndex(t.lo)):'';
-    return '<details class="issue" name="issues" '+(i?'':'open')+'><summary>'+
+    const title=pron?w.word:a.words.slice(t.lo,t.hi+1).map(v=>v.word).join(' ');
+    const score=pron?val(w.score,' / 100',''):t.gap?t.gap.len.toFixed(2)+' 秒':'';
+    const extra=pron?contextButton(t):'';
+    return '<details class="issue" name="issues" data-issue="'+index+'" '+(i?'':'open')+'><summary>'+
       '<span class="when">'+stamp(t.gap?.a??a.words[t.focus[0]].start)+'</span>'+
-      '<b lang="en">'+esc(title)+'</b>'+badge(how,'amber')+
+      '<b lang="en">'+esc(title)+'</b>'+badge(how,t.review?'neutral':'amber')+
       (score?'<span class="pointScore">'+score+'</span>':'')+icon('ChevronDown',16)+'</summary>'+
-      '<div class="issueBody"><p class="microCue">'+issueHint(t,a)+'</p>'+
+      '<div class="issueBody"><p class="microCue">'+issueHint(t,a)+'</p>'+formPicker(t)+
       wavePair(t,button('task','跟读','Mic','primary',dIndex(index))+extra)+
       (pron?phonesDetail(w):'')+'</div></details>';
   });
-  return head((pron?'发音':'流利度')+' · 建议对听 '+issues.length+' 处','点任一波形单独听，或按示范、原声、示范的顺序连续对听。')+
+  const checked=pron?a.pron.checks.length:0;
+  const note=pron?'可评分 '+a.pron.available+' / '+a.pron.eligible+' 个实词。'+
+    (checked?'待核对的片段不计分。切换示范会保留原文稿。':''):'';
+  const title=head((pron?'发音':'流利度')+' · 建议对听 '+issues.length+' 处',note||'点任一波形单独听，或按示范、原声、示范的顺序连续对听。');
+  const compare=checked===2&&a.pron.checks[0].word===a.pron.checks[1].word?
+    button('hearBoth','对比两次原声','Headphones','sub','title="按时间顺序播放两次原声"'):'';
+  return (pron?'<div class="between wrap issueHeader">'+title+'<div class="inline">'+compare+voicePicker(s.voice)+'</div></div>':title)+
     '<div class="issues">'+rows.slice(0,3).join('')+
     (rows.length>3?'<details class="moreIssues"><summary>其余 '+(rows.length-3)+' 处'+icon('ChevronDown',16)+'</summary>'+rows.slice(3).join('')+'</details>':'')+'</div>';
 }
@@ -189,10 +210,10 @@ function practiceView(s){
   const isWord=t.type==='word';
   return '<div class="twoCol trainGrid"><div class="queue">'+head('练习片段','可在文稿中自选练习。')+
     items.map((v,i)=>'<button class="pick '+(v.key===t.key&&v.text===t.text?'on':'')+'" data-act="task" '+dIndex(i)+'>'+
-       '<span class="between">'+badge(v.tag)+'<small>'+takesFor(s,v).length+' 次</small></span><b lang="en">'+esc(v.text)+'</b></button>').join('')+'</div>'+
+       '<span class="between">'+badge(v.tag)+'<small>'+(v.review?stamp(v.start)+' · ':'')+takesFor(s,v).length+' 次</small></span><b lang="en">'+esc(v.text)+'</b></button>').join('')+'</div>'+
     '<div class="tryPane"><div class="drillBox"><div class="between">'+badge(({phrase:'短语跟读',link:'连读练习',word:'单词跟读'})[t.type])+
     '<label class="loop"><input id="loop" type="checkbox" '+(s.loop?'checked':'')+'>'+icon('Repeat2',15)+'循环对听</label></div>'+
-    '<h3 lang="en">'+esc(t.text)+'</h3><p>'+esc(t.action)+'</p>'+
+    '<h3 lang="en">'+esc(t.text)+'</h3><p>'+esc(t.action)+'</p>'+formPicker(t)+
     wavePair(t,r?button('origTask','听初次录音','Play','flat'):'',{take:r?.id,takeGap:r?.gap})+
     '<div class="actions recordRow">'+button('retake',r?'再录一次':'开始跟读','Mic','primary lg')+button('takeFile','上传练习','Upload','flat')+'</div></div>'+
     (r?'<div class="takeResult"><div class="between wrap"><div><h3>第 '+rows.length+' 次跟读</h3><p>'+status+'</p></div><div class="takeScore">'+(r.score!=null?r.score+' <small>/ 100</small>':'暂不评分')+'</div></div>'+

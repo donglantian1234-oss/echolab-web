@@ -15,7 +15,8 @@ export function wavePair(t,controls='',options={}){
   const band=options.take?options.takeGap:t.gap||t.interruption;
   const attrs=' data-text="'+esc(t.text)+'" data-start="'+t.start+'" data-end="'+t.end+'"'+
     (band&&band.b>band.a?' data-a="'+band.a+'" data-b="'+band.b+'" data-band="'+esc(band.kind||'停顿')+'"':'')+
-    (!options.take&&t.category==='pron'&&t.lo===t.hi?' data-cue="'+t.lo+'"':'')+
+    (!options.take&&t.category==='pron'&&!t.review&&t.lo===t.hi?' data-cue="'+t.lo+'"':'')+
+    (!options.take&&t.marker>t.start&&t.marker<t.end?' data-marker="'+t.marker+'"':'')+
     (options.take?' data-take="'+esc(options.take)+'"':'');
   const row=(act,label)=>'<button type="button" class="lane '+act+'" data-act="'+act+'"'+data+' aria-label="播放'+label+'">'+
     '<span class="laneName"><span class="soundIcon">'+icon('Play',14)+icon('Pause',14)+'</span>'+label+'</span>'+
@@ -55,6 +56,13 @@ function draw(box,source,model){
     env.style.width=fraction*100+'%';
     env.innerHTML=wave(wavePeaks(v.x,Math.max(10,Math.round(fraction*190))),54);
     $('.laneTime',lane).textContent=v.duration.toFixed(2)+' s';
+    if(name==='mine'&&box.dataset.marker){
+      // An unpaired sound has no corresponding timestamp in the demo.
+      const marker=document.createElement('span');
+      marker.className='cuePoint';marker.title='待核对的声音附近';
+      marker.style.left=100*clamp((+box.dataset.marker-box.dataset.start)/v.duration,0,1)+'%';
+      env.append(marker);
+    }
     if(name==='mine'&&box.dataset.a){
       const offset=box.dataset.take?0:+box.dataset.start;
       const a=clamp((+box.dataset.a-offset)/v.duration,0,1);
@@ -134,6 +142,7 @@ async function populate(box,s){
     draw(box,original,model);
     box.dataset.ready='yes';
     status.textContent=box.dataset.a?'色带标出我的'+box.dataset.band+'位置 · 同一时间刻度':'同一时间刻度 · 音量已分别归一化';
+    if(box.dataset.marker)status.textContent='橙点标出原声中疑似多出的音 · 位置为估计';
     const w=s.a?.words[+box.dataset.cue];
     if(w?.word===demo.text&&w.start===+box.dataset.start&&w.end===+box.dataset.end&&w.cues.some(c=>c.index>=0)){
       const events=await demoAnchors(blob);

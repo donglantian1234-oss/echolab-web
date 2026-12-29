@@ -157,6 +157,13 @@ export function reconcile(first,context,dict={}){
     if(r.kind!=='changed'||filler(v.word))continue;
     const left=anchor(i,-1),right=anchor(i,1);
     if(!left&&!right)continue;
+    // Keep a plausible competing ending for listening. This is deliberately
+    // weaker than the evidence required to change the transcript below.
+    const stem=Math.max(w.word.length,v.word.length)-2;
+    const related=v.prob>=.4&&Object.hasOwn(dict,v.word)&&Object.hasOwn(dict,w.word)&&
+      Math.min(w.word.length,v.word.length)>=5&&Math.abs(w.word.length-v.word.length)<=2&&
+      w.word.slice(0,stem)===v.word.slice(0,stem);
+    if(related)w.alternative=v.word;
     // With two surrounding anchors, a known alternative for an unknown
     // spelling can be useful at lower confidence. Keep it marked for review.
     const oov=left&&right&&!Object.hasOwn(dict,w.word)&&Object.hasOwn(dict,v.word)&&
@@ -165,6 +172,7 @@ export function reconcile(first,context,dict={}){
     const supported=left&&right?v.prob>=(functional&&w.conf>=.75?.88:.65):v.prob>=.93;
     if(oov)w.checkText=true;
     if(!oov&&!supported||w.conf>=.94&&v.prob<.93)continue;
+    if(related)w.alternative=w.word;
     w.word=v.word;
     w.mark=v.mark;
     w.refined=true;

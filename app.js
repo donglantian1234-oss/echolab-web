@@ -1,11 +1,11 @@
 import {$,$$,button,icon,modal,close,toast,stamp,esc,download} from './ui.js';
-import {history,save,remove,openReport,uuid} from './storage.js';
+import {history,save,remove,openReport,refreshGrade,uuid} from './storage.js';
 import {stop,playing,playQueue,changeRate,jump,decode,execute,cancelJobs,startMic,snippet} from './media.js';
 import {home,archive,historyList,guide,privacy,licenses,micView,progressView} from './views.js';
-import {analyze,exercise,practiceScore} from './analysis.js';
+import {analyze,exercise,practiceScore,selectForm,missingForms,extendForms} from './analysis.js';
 import {tokens} from './text.js';
 import {cueText} from './acoustics.js';
-import {report,pane,focusView,taskList,editDialog,exportOptions} from './report.js';
+import {report,pane,focusView,taskList,editDialog,exportOptions,formPicker} from './report.js';
 import {exportFile} from './export.js';
 import {pairItems,showWaves,waveTick} from './waveforms.js';
 const root=$('#workspace');
@@ -31,6 +31,45 @@ function initialFocus(){
   const target=s.a.tasks[0];
   s.focus=target?.focus[0]??-1;
   s.group=s.a.words[s.focus]?.group??0;
+}
+// Older records saved only the dictionary entries used by the transcript.
+// Enrich just the listening controls, without blocking playback or re-running ASR.
+async function offerForms(a,raw){
+  const keys=missingForms(a,raw.dict);
+  if(!keys.length)return;
+  try{
+    const choices=await execute('dict',{text:keys.join(' ')});
+    if(a!==s.a||!Object.keys(choices).length)return;
+    extendForms(a,{...raw.dict,...choices});
+    for(const el of $$('[data-options]')){
+      const task=a.tasks.find(t=>t.review&&t.lo===+el.dataset.options);
+      if(task?.forms.length>1)el.outerHTML=formPicker(task);
+    }
+  }catch{} // No dictionary available offline. Keep the original pair playable.
+}
+function switchForm(i,text){
+  const k=s.a.tasks.findIndex(t=>t.review&&t.lo===i);
+  if(k<0)return;
+  const current=s.a.tasks[k];
+  if(current.text===text&&s.tab!=='train')return;
+  const next=selectForm(current,text);
+  if(!next.forms.some(f=>f.text===text))return;
+  s.a.tasks[k]=next;
+  s.task=next;
+  if(s.tab==='script'){
+    $('#focusView').innerHTML=focusView(s);
+    const link=$('.taskLink[data-index="'+k+'"] span:not(.badge)');
+    if(link)link.textContent=text;
+    showWaves(s);
+  }else{
+    tab(s.tab,false);
+    if(s.tab==='pron'){
+      const issue=$('[data-issue="'+k+'"]'),more=issue?.closest('.moreIssues');
+      if(more)more.open=true;
+      if(issue)issue.open=true;
+    }
+  }
+  $('[data-act=form][data-index="'+i+'"][aria-pressed=true]')?.focus({preventScroll:true});
 }
 function refresh(){
   root.innerHTML=s.page==='studio'?home(s):s.page==='history'?archive(s):report(s);
@@ -63,6 +102,7 @@ async function route(hash=location.hash){
       Object.assign(s,{page:'report',report:entry,clip:c,reference:entry.reference,a:analyze(entry.raw,entry.reference,entry.manual),tab:r[2]||'script',
         temporary:!!s.rows.find(row=>row.id===entry.id)?.temporary});
       if(changed)initialFocus();
+      refreshGrade(s.rows.find(row=>row.id===entry.id),s.a).catch(()=>{});
     }catch(e){toast(e.message,true);s.page='history'}
   }else{
     const reset=s.report||s.page==='report';
@@ -70,6 +110,7 @@ async function route(hash=location.hash){
     s.page=hash==='#history'?'history':'studio';
   }
   refresh();window.scrollTo(0,0);
+  if(s.page==='report')offerForms(s.a,s.report.raw);
 }
 function go(path){
   if(location.hash==='#'+path)return route();
@@ -188,6 +229,8 @@ async function evaluate(c,purpose='new'){
       const flagged=a.pron.flags[0],cue=flagged?.cues[0];
       const advice=a.quality.noisy||a.quality.clipped?'录音质量影响定位。换到安静处，贴近麦克风再试一次。':
         a.acousticError?'发音模型未加载，建议检查网络后重试。':
+        score.hint?score.hint:
+        score.score==null&&a.pron.checks.length?a.tasks.find(task=>task.review)?.hint||'这次请先对听。':
         score.score==null?a.diff?.edits?'识别文稿与目标有差异。先对听两段，避免把识别偏差当成发音错误。':'声音定位不够稳定。听一遍录音，确认完整收尾后再录。':
         score.gap?'“'+score.gap.label+'” 之间约停了 '+score.gap.len.toFixed(2)+' 秒。对听色带前后，跟着示范连读一次。':
         cue?(a.words.length>1?'“'+flagged.word+'” 的'+cueText(cue):cueText(cue)):
@@ -228,6 +271,7 @@ async function updateWords(ref,manual){
   s.a=a;s.reference=reference;initialFocus();s.task=null;s.editRef=false;
   Object.assign(r,{manual:edit,reference});
   await persist();close();refresh();
+  offerForms(a,before);
   toast('已更新，原始录音和初始转写均已保留');
 }
 function activeTask(){return s.task||taskList(s)[0]}
@@ -321,9 +365,20 @@ async function audioAction(el,act,i,kind){
     if(w.short||w.inserted||w.end-w.start<.085)return play(el,[clipAudio(g.start,g.end)]);
     return play(el,[clipAudio(w.start,w.end)]);
   }
+  if(act==='hearNext'){
+    const task=s.a.tasks.find(t=>t.review&&t.lo===i);
+    if(task?.follow)return play(el,compareItems(clipAudio(task.start,s.a.words[i+1].end),demo(task.text+' '+task.follow)));
+    return;
+  }
+  if(act==='hearBoth'){
+    const list=s.a.pron.checks.map((w,k)=>({...clipAudio(w.start,w.end),label:'第 '+(k+1)+' 次原声 · '+stamp(w.start)}));
+    return play(el,list);
+  }
   if(act==='hearPhrase'){
     const g=s.a.groups[s.a.words[i].group];
-    return play(el,compareItems(clipAudio(g.start,g.end),demo(g.text)));
+    const selected=s.a.tasks.find(t=>t.review&&t.lo===i);
+    const text=selected?s.a.words.slice(g.lo,g.hi+1).map(w=>w.index===i?selected.text:w.word).join(' '):g.text;
+    return play(el,compareItems(clipAudio(g.start,g.end),demo(text)));
   }
   if(act==='takePlay'){
     const r=s.report.takes.find(v=>v.id===el.dataset.id);
@@ -344,7 +399,7 @@ function confirmRemove(id,take){
   const r=s.rows.find(row=>row.id===id);
   modal(take?'删除本次跟读？':'删除分析记录？','<p>'+(take?'这一遍的录音和分数将一起删除。':'将删除“'+esc(r?.title)+'”的录音、文稿和全部跟读记录。')+'删除后无法恢复。</p><div class="actions">'+button('close','取消','','sub')+button(take?'deleteTake':'delete','确认删除','Trash2','danger','data-id="'+esc(id)+'"')+'</div>');
 }
-const audioActions=new Set(['preview','play','demoAll','demoRef','demo','mine','ab','hearPhrase','origTask','takePlay','compareLast','word','phraseFocus']);
+const audioActions=new Set(['preview','play','demoAll','demoRef','demo','mine','ab','hearPhrase','hearNext','hearBoth','origTask','takePlay','compareLast','word','phraseFocus']);
 async function act(el){
   const {act:name,index,kind,id}=el.dataset;
   const i=Number(index);
@@ -376,6 +431,7 @@ async function act(el){
     case 'analyze':return evaluate(s.clip);
     case 'retryModel':return evaluate(s.clip,'retry');
     case 'tab':return tab(el.dataset.tab);
+    case 'form':return switchForm(i,el.dataset.form);
     case 'practice':return selectTask(exercise(s.a,kind,i));
     case 'task':return selectTask(taskList(s)[i]);
     case 'reloadWave':return showWaves(s);

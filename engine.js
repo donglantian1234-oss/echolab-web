@@ -183,7 +183,7 @@ async function analyze(x,reference){
   if(!first.length)throw Error('未识别到英文。请使用清晰的单人英语录音，检查音量后重试。');
   const transcription=await review(x,blocks,first);
   report('匹配词典读音',.6);
-  const dict=await dictionary([...first,...transcription.rawWords].map(w=>w.word).join(' ')+' '+reference);
+  const dict=await dictionary([...first,...transcription.rawWords].map(w=>w.word+' '+(w.alternative||'')).join(' ')+' '+reference);
   let acousticError=false;
   try{
     await session('phones',n=>report('加载发音分析模型',.61+n*.1,'首次使用会下载模型'));

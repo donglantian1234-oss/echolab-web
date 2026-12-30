@@ -242,8 +242,9 @@ async function evaluate(c,purpose='new'){
       tab('train',false);
       $('.takeResult')?.scrollIntoView({block:'nearest'});
     }else{
-      if(retry&&raw.review==='failed'&&s.report.raw.review==='done'&&!s.report.raw.acousticError){
-        throw Error('上下文复核未完成，已保留原来的分析。');
+      if(retry&&s.report.raw.review==='done'&&!s.report.raw.acousticError&&
+         (raw.review!=='done'||raw.acousticError)){
+        throw Error('新版复核未完成，已保留原来的分析。');
       }
       s.report=retry?{...s.report,raw,initialWords:s.report.initialWords||s.report.raw.firstWords||s.report.raw.rawWords}:{id:uuid(),title:c.name||'英语录音',time:Date.now(),raw,reference,manual:'',wav:c.wav,takes:[]};
       s.a=a;initialFocus();s.task=null;s.tab='script';s.editRef=false;

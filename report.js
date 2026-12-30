@@ -27,6 +27,7 @@ function cautions(s){
 }
 export function report(s){
   const a=s.a,r=s.report;
+  const older=!r.raw.review||r.raw.review==='done'&&!(r.raw.asrVersion>=2);
   const note=(category,grade)=>{
     const count=a.tasks.filter(t=>t.category===category).length;
     if(category==='pron'&&a.pron.checks.length===count&&count)return count+' 处待核对';
@@ -34,7 +35,7 @@ export function report(s){
   };
   return '<div class="reportHead"><div class="grow"><div class="eyebrow">'+button('history','练习记录','History','flat')+'<span> / </span> 口语分析</div>'+
     '<h1 title="'+esc(r.title)+'">'+esc(r.title)+'</h1><p>'+date(r.time)+'　·　'+duration(a.quality.duration)+'　·　'+a.words.length+' 词 '+(a.quality.cleaned?'　·　已轻度降噪':'')+(s.temporary?'':'　·　已保存在本机')+'</p></div>'+
-    '<div class="actions">'+(!r.raw.review?button('retryModel','重新识别','RefreshCw','sub','title="用上下文复核录音，保留校对和练习记录"'):'')+button('export','导出','Download','sub')+button('home','新建分析','Plus','primary')+'</div></div>'+
+    '<div class="actions">'+(older?button('retryModel','重新识别','RefreshCw','sub','title="重新核对分词，保留原录音、校对和练习记录"'):'')+button('export','导出','Download','sub')+button('home','新建分析','Plus','primary')+'</div></div>'+
     '<div class="card audioBar">'+player(s.clip.peaks,s.clip.duration,s.rate)+'</div>'+cautions(s)+
     '<div class="grades">'+gradeCard('pron','AudioLines','发音',note('pron',a.pron.grade),a.pron.grade)+
     gradeCard('flow','Activity','流利度',note('flow',a.flow.grade),a.flow.grade)+
@@ -117,6 +118,9 @@ export function focusView(s){
   const t=item||(direct?exercise(a,'word',w.index):{...g,type:'phrase'});
   const note=item?issueHint(item,a):w?.manual?'转写已校对，保留原录音。':
     w?.inserted?'补录的词没有独立录音，请听上下文。':
+    w?.joined?'这段原声可能是一个完整的词。已合并定位，暂不评发音。':
+    w?.split?'这段原声可能包含两个词。已分开定位，暂不评发音。':
+    w?.uncertainEnd!=null?'词尾和下一词不易分开，建议听所在短语。':
     w?.disputed?'两次识别有分歧，请先对听核对。':
     w?.short?'短词放在短语里一起听。':'';
   const practice=item?button('task','跟读','Mic','primary',dIndex(a.tasks.indexOf(item))):practiceBtn(t.type,t.lo);

@@ -81,6 +81,22 @@ function outline(w,next,raw){
     start:w.index===0?0:start,end:w.index===0?Math.max(end,raw.quality.start+.24):end,event:null,hit:false
   }));
 }
+// A single consonant after a weak vowel can be attached to the preceding
+// word by the global alignment. Don't diagnose a substitution if the next
+// word is missing that very onset. Use it only to bound the playback cut.
+function guardBoundaries(words){
+  for(let i=0;i+1<words.length;i++){
+    const w=words[i],next=words[i+1],end=w.phones.at(-1),onset=next.phones;
+    if(w.inserted||next.inserted||w.manual||next.manual||!end?.event||end.hit||end.vowel||
+       vowel(end.event.p)||!aligned(w.phones.at(-2))||!onset.length)continue;
+    const first=onset[0].vowel&&onset[0].expected.endsWith('0')?1:0;
+    const consonant=onset[first],e=end.event;
+    if(consonant?.code!==e.p||aligned(consonant)||e.t<next.at-.10||e.t>next.at+.24||
+       e.t-w.phones.at(-2).event.t>.21||onset.slice(0,first+1).some(p=>p.event?.p===e.p))continue;
+    w.uncertainEnd=e.t;
+    end.event=null;
+  }
+}
 function status(w,raw){
   const list=w.phones;
   w.score=null;w.reason='可比信号不足';w.cues=[];
@@ -95,6 +111,7 @@ function status(w,raw){
   w.detected=seen.length;
   if(raw.quality.noisy||raw.quality.clipped){w.reason='录音质量影响判断';return}
   if(w.short){w.reason='放入短语一起听';return}
+  if(w.uncertainEnd!=null){w.reason='词尾和下一词的声音难以分开';return}
   if(w.disputed){w.reason='两次识别有分歧，暂不评发音';return}
   if(w.manual&&!w.target){w.reason='已手动校对，建议重录验证';return}
   if(!w.confirmed&&w.conf<.46&&!w.target){w.reason='转写不够确定，暂不评发音';return}
@@ -157,7 +174,7 @@ function listeningChecks(words,raw){
   const candidates=[],corroborated=new Set();
   for(const w of words){
     const list=w.phones;
-    if(w.short||w.inserted||(w.manual&&!w.originalForm)||w.end-w.start<.15||list.length<4||
+    if(w.short||w.inserted||w.split||w.joined||w.uncertainEnd!=null||(w.manual&&!w.originalForm)||w.end-w.start<.15||list.length<4||
        (!w.confirmed&&!w.target&&w.conf<.46)||!aligned(list[0])||
        !list.some(p=>p.vowel&&aligned(p))||
        list.filter(aligned).length<Math.max(3,Math.ceil(list.length*.55)))continue;
@@ -203,7 +220,7 @@ function cuts(words,raw){
       break;
     }
     const u=w.final??Math.max(w.start,Math.min(next.at-.03,w.last));
-    const v=b[0]??Math.max(next.at,u+.015);
+    const v=w.uncertainEnd??b[0]??Math.max(next.at,u+.015);
     let cut=(u+v)/2;
     if(!a.length||!b.length||v<u)cut=clamp(next.at+.018,Math.min(u,v),Math.max(u,v));
     const gap=maxBy(raw.gaps.filter(g=>g.b>u-.012&&g.a<v+.012&&g.a>=u-.065&&g.b<=v+.06&&g.a>=w.start),g=>g.len);
@@ -216,6 +233,10 @@ function cuts(words,raw){
         if(cost<best){best=cost;cut=k/100}
       }
     }
+    const tail=w.phones.at(-1),release=tail?.event?.release;
+    if(!gap&&release>cut&&release<v&&release-cut<=.075&&
+       (tail.hit||w.split&&['S','Z'].includes(tail.code))&&
+       next.phones[0]?.vowel&&aligned(next.phones[0]))cut=release;
     if(gap&&gap.len>=.09){
       w.end=clamp(gap.a+.015,previous,q.duration);
       previous=clamp(gap.b-.025,w.end,q.duration);
@@ -229,6 +250,7 @@ function cuts(words,raw){
 export function sounds(words,raw){
   for(const w of words)w.phones=outline(w,words[w.index+1],raw);
   matchPhoneEvents(words.flatMap(w=>w.phones),raw.events);
+  guardBoundaries(words);
   for(const w of words)status(w,raw);
   cuts(words,raw);
   listeningChecks(words,raw);

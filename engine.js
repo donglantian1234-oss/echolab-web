@@ -1,6 +1,6 @@
 import * as ort from './runtime/ort.js';
-import {RATE, clamp, prepare, windows, fbank, toWav, pitchTrace} from './signal.js';
-import {secondPass,reconcile,reviewRanges} from './review.js';
+import {RATE, clamp, prepare, windows, fbank, toWav, pitchTrace, sibilantEnd} from './signal.js';
+import {secondPass,reconcile,reviewRanges,resolveSegments} from './review.js';
 
 ort.env.wasm.numThreads=1;
 ort.env.wasm.proxy=false;
@@ -119,7 +119,14 @@ async function acoustic(data,offset){
   for(let i=0;i<steps;i++){
     const [id,c]=best(logits.data,i*count,count);
     const t=.0125+i*.02-pad/RATE;
-    if(t>=0&&t<=data.length/RATE&&symbols[id]&&id!==prev)events.push({p:symbols[id],t:+(offset+t).toFixed(3),c});
+    if(t>=0&&t<=data.length/RATE&&symbols[id]&&id!==prev){
+      const event={p:symbols[id],t:+(offset+t).toFixed(3),c};
+      if(/^(S|Z|SH|ZH)$/.test(event.p)){
+        const end=sibilantEnd(data,t);
+        if(end!=null)event.release=+(offset+end).toFixed(3);
+      }
+      events.push(event);
+    }
     prev=id;
   }
   return events;
@@ -134,7 +141,7 @@ async function review(x,blocks,first){
     a,b,words:first.filter(w=>w.at>=a&&(w.at<b||b===blocks.at(-1)[1]))
   }));
   if(!ranges.some(r=>r.words.length>=3))return {rawWords:first,review:'short'};
-  const rawWords=[];
+  const rawWords=[],proposals=[];
   let refined=0,attempted=0;
   try{
     report('准备上下文复核',.33,'首次使用会下载约 46 MB');
@@ -148,14 +155,25 @@ async function review(x,blocks,first){
       const update=n=>report('结合上下文复核英文',.45+.15*(i+n)/ranges.length,detail);
       update(0);
       // Independent channel: unmodified PCM, without the first-pass noise gate.
-      const context=await secondPass(x.subarray(Math.round(a*RATE),Math.round(b*RATE)),ort,encoder,decoder,reviewVocab,update);
+      const {words:context,reconsider}=await secondPass(x.subarray(Math.round(a*RATE),Math.round(b*RATE)),ort,encoder,decoder,reviewVocab,update);
       const options=await dictionary([...words,...context].map(w=>w.word).join(' '));
       const merged=reconcile(words,context,options);
       if(merged.accepted)refined++;
+      for(const {ri,wi,span,join} of merged.segments||[]){
+        if(join){
+          proposals.push({index:rawWords.length+ri,span,reading:[context[wi]]});
+          continue;
+        }
+        try{
+          for(const candidate of await reconsider(wi)){
+            proposals.push({index:rawWords.length+ri,span,...candidate});
+          }
+        }catch{} // Optional local search must not discard the full transcript.
+      }
       rawWords.push(...merged.words);
     }
     if(rawWords.length!==first.length||!refined)return {rawWords:first,review:'uncertain'};
-    return {rawWords,firstWords:first,review:refined===attempted?'done':'partial'};
+    return {rawWords,firstWords:first,review:refined===attempted?'done':'partial',proposals};
   }catch(e){
     console.warn('Context review unavailable',e.message);
     return {rawWords:first,review:'failed'};
@@ -181,9 +199,10 @@ async function analyze(x,reference){
     first.push(...await transcribe(slice(a,b),a));
   }
   if(!first.length)throw Error('未识别到英文。请使用清晰的单人英语录音，检查音量后重试。');
-  const transcription=await review(x,blocks,first);
+  const {proposals=[],...transcription}=await review(x,blocks,first);
   report('匹配词典读音',.6);
-  const dict=await dictionary([...first,...transcription.rawWords].map(w=>w.word+' '+(w.alternative||'')).join(' ')+' '+reference);
+  const dict=await dictionary([...first,...transcription.rawWords,...proposals.flatMap(p=>p.reading)]
+    .map(w=>w.word+' '+(w.alternative||'')).join(' ')+' '+reference);
   let acousticError=false;
   try{
     await session('phones',n=>report('加载发音分析模型',.61+n*.1,'首次使用会下载模型'));
@@ -196,7 +215,8 @@ async function analyze(x,reference){
     events.length=0;acousticError=true;
   }
   report('核对停顿和节奏',.98);
-  return {...transcription,events,quality,gaps,dict,acousticError,energy:Float32Array.from(energy),pitch:pitchTrace(data,energy)};
+  const rawWords=resolveSegments(transcription.rawWords,proposals,dict,events,quality,gaps);
+  return {...transcription,rawWords,asrVersion:2,events,quality,gaps,dict,acousticError,energy:Float32Array.from(energy),pitch:pitchTrace(data,energy)};
 }
 function sentences(text){
   const out=[];

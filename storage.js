@@ -1,7 +1,7 @@
 // One origin-local database, never copied to a server. One transaction per save.
 const local=new Map();
 const summaries=new Map();
-const scoringVersion=2;
+const scoringVersion=3;
 let dbPromise;
 const database=()=>dbPromise??=new Promise((resolve,reject)=>{
   const req=indexedDB.open('echolab-speech-studio',1);
@@ -48,7 +48,7 @@ export async function refreshGrade(row,a){
     const request=list.get(row.id);
     request.onsuccess=()=>{
       const current=request.result;
-      if(current&&current.updated===row.updated&&current.scoringVersion==null)
+      if(current&&current.updated===row.updated&&(current.scoringVersion??0)<scoringVersion)
         list.put({...current,...pronunciation(a)});
     };
   });

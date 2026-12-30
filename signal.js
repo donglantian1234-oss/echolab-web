@@ -68,6 +68,28 @@ function rms(data){
   }
   return out;
 }
+// A fricative peak may occur well before the end of the hiss. Look for
+// a sustained change to lower-frequency voiced energy in 5 ms frames.
+// Never use this measure to grade a sound or to label noise as speech.
+export function sibilantEnd(x,t){
+  const start=Math.round(t*200);
+  let hiss=0,voiced=0;
+  for(let k=start;k<=start+30;k++){
+    const i=k*80;
+    if(i<0||i+80>x.length)return;
+    let e=0,d=0;
+    for(let j=i+1;j<i+80;j++){e+=x[j]**2;d+=(x[j]-x[j-1])**2}
+    if(e<.00008)return;
+    const ratio=d/(4*e);
+    if(ratio>.28){hiss++;voiced=0}
+    else if(ratio<.13&&hiss>=3){
+      if(++voiced===2)return (k-1)/200;
+    }else{
+      if(hiss<3)return;
+      voiced=0;
+    }
+  }
+}
 function reduceNoise(x,quiet){
   // A modest spectral floor suppresses stationary sound without deleting soft endings.
   const window=Float32Array.from({length:320},(_,i)=>Math.sin(Math.PI*(i+.5)/320));

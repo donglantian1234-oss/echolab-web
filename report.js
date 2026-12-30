@@ -118,6 +118,7 @@ export function focusView(s){
   const t=item||(direct?exercise(a,'word',w.index):{...g,type:'phrase'});
   const note=item?issueHint(item,a):w?.manual?'转写已校对，保留原录音。':
     w?.inserted?'补录的词没有独立录音，请听上下文。':
+    w?.regrouped?'已根据原声重新分词。请对听确认，暂不评发音。':
     w?.joined?'这段原声可能是一个完整的词。已合并定位，暂不评发音。':
     w?.split?'这段原声可能包含两个词。已分开定位，暂不评发音。':
     w?.uncertainEnd!=null?'词尾和下一词不易分开，建议听所在短语。':

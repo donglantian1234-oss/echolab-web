@@ -174,7 +174,7 @@ function listeningChecks(words,raw){
   const candidates=[],corroborated=new Set();
   for(const w of words){
     const list=w.phones;
-    if(w.short||w.inserted||w.split||w.joined||w.uncertainEnd!=null||(w.manual&&!w.originalForm)||w.end-w.start<.15||list.length<4||
+    if(w.short||w.inserted||w.split||w.joined||w.regrouped||w.uncertainEnd!=null||(w.manual&&!w.originalForm)||w.end-w.start<.15||list.length<4||
        (!w.confirmed&&!w.target&&w.conf<.46)||!aligned(list[0])||
        !list.some(p=>p.vowel&&aligned(p))||
        list.filter(aligned).length<Math.max(3,Math.ceil(list.length*.55)))continue;

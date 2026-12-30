@@ -159,9 +159,9 @@ async function review(x,blocks,first){
       const options=await dictionary([...words,...context].map(w=>w.word).join(' '));
       const merged=reconcile(words,context,options);
       if(merged.accepted)refined++;
-      for(const {ri,wi,span,join} of merged.segments||[]){
-        if(join){
-          proposals.push({index:rawWords.length+ri,span,reading:[context[wi]]});
+      for(const {ri,wi,span,join,regroup} of merged.segments||[]){
+        if(join||regroup){
+          proposals.push({index:rawWords.length+ri,span,regroup,reading:context.slice(wi,wi+span-1)});
           continue;
         }
         try{

@@ -200,11 +200,26 @@ function inspectDisagreements(first,context,rows,dict){
     // Only short disagreements bounded by shared words can be resegmented.
     if(!i||end===rows.length||end-i<2)continue;
     const {ri,wi}=rows[i],span=rows[end]?.ri-ri;
-    if(![1,2].includes(span))continue;
+    if(![1,2,3].includes(span))continue;
     const w=first[ri],prev=first[ri-1],next=first[ri+span];
     const group=context.slice(wi,rows[end].wi);
     if(prev.conf<.48||next.conf<.48||next.at-w.at<.3||next.at-w.at>1.8||
-       context[wi-1].mark||group.some((v,k)=>v.mark||filler(v.word)||v.word===group[k-1]?.word))continue;
+       context[wi-1].mark||group.some((v,k)=>k<group.length-1&&v.mark||filler(v.word)||v.word===group[k-1]?.word))continue;
+    // A short function word can be a spurious boundary inside a content
+    // word. Require a separate, stricter acoustic comparison before use.
+    if(group.length===span-1&&span>=2){
+      const source=first.slice(ri,ri+span),short=source[span-2];
+      if(weak(short.word)&&short.word.length<=3&&short.conf<.9&&
+         source.map(t=>t.word).join('')!==group.map(t=>t.word).join('')&&
+         group.every(t=>t.prob>=.9&&t.word.length>=4&&!weak(t.word)&&Object.hasOwn(dict,t.word))&&
+         source.every((t,k)=>Object.hasOwn(dict,t.word)&&!filler(t.word)&&!t.mark&&
+           t.word!==first[ri+k-1].word&&t.word!==first[ri+k+1].word)&&
+         group.every(t=>t.word!==prev.word&&t.word!==next.word)&&context[rows[end].wi].prob>=.6){
+        out.push({ri,wi,span,regroup:true});
+        continue;
+      }
+    }
+    if(span===3||group.at(-1)?.mark)continue;
     if(span===2&&group.length===1){
       const tail=first[ri+1],single=group[0];
       if(single.prob>=.7&&single.word.length>=6&&Object.hasOwn(dict,single.word)&&
@@ -224,7 +239,10 @@ function inspectDisagreements(first,context,rows,dict){
        w.last-w.at<.16||Math.max(...group.map(v=>v.prob))<.45)continue;
     out.push({ri,wi,span});
   }
-  return {segments:out.slice(0,2),unaligned};
+  // Only the uncertain splits need a second decoding run. Reuse existing
+  // context outputs for direct joins without consuming that search budget.
+  let searches=0;
+  return {segments:out.filter(s=>s.join||s.regroup||++searches<=2),unaligned};
 }
 
 // Keep the timed sequence intact here. Changes to word count are deferred
@@ -312,17 +330,68 @@ function locateWord(events,phones,allowHiss=false){
   return spans;
 }
 
+// Compare the two wordings against exactly the same high-confidence
+// events. Retain a wording only if every observed sound has a place in
+// sequence, the boundaries are unique, and the first wording fits worse.
+function regroupWords(source,reading,dict,local){
+  const obs=local.filter(e=>e.c>=.4);
+  if(obs.length<5||obs.length>28||obs[0].t-source[0].at>.18||
+     obs.at(-1).t<source.at(-1).last-.12||obs.some((e,i)=>i&&e.t-obs[i-1].t>.33))return;
+  const variants=words=>words.reduce((paths,w)=>paths.flatMap(path=>
+    dict[w.word].slice(0,3).map(v=>[...path,v.replace(/\d/g,'').split(' ')])),[[]]);
+  const sequence=obs.map(e=>({word:e.p}));
+  const prior=Math.min(...variants(source).map(path=>
+    compare(path.flat().map(word=>({word})),sequence,false).edits));
+  if(!prior)return;
+  const fits=(part,phones)=>{
+    if(part.length<2||part.length*2<phones.length||part[0].p!==phones[0]||
+       part.at(-1).t-part[0].t<.055||!part.some(e=>e.c>=.7))return false;
+    let cursor=0;
+    for(const e of part){
+      const j=phones.indexOf(e.p,cursor);
+      if(j<0)return false;
+      cursor=j+1;
+    }
+    return true;
+  };
+  const cuts=new Set();
+  for(const path of variants(reading)){
+    const n=path.flat().length,missing=n-obs.length;
+    if(missing<0||missing>Math.min(2,n/4)||missing>=prior)continue;
+    if(path.length===1){
+      if(!missing&&fits(obs,path[0]))cuts.add(obs.length);
+    }else if(prior-missing>=2){
+      for(let k=2;k<=obs.length-2;k++){
+        if(fits(obs.slice(0,k),path[0])&&fits(obs.slice(k),path[1]))cuts.add(k);
+      }
+    }
+  }
+  if(cuts.size!==1)return;
+  const [cut]=cuts;
+  return reading.map((v,i)=>({word:v.word,mark:v.mark||'',conf:v.prob,
+    at:obs[i?cut:0].t,last:obs[i?obs.length-1:cut-1].t,
+    regrouped:true,disputed:true,refined:true,checkText:true}));
+}
+
 export function resolveSegments(words,proposals,dict,events,quality,gaps){
   if(!proposals.length||!events.length||quality.noisy||quality.clipped)return words;
   const result=[...words];
   // Work from right to left so indices stay valid. Try the best path first.
-  for(const {index,reading,rank=0,span=1} of [...proposals].sort((a,b)=>b.index-a.index||(a.rank||0)-(b.rank||0))){
+  for(const {index,reading,rank=0,span=1,regroup} of [...proposals].sort((a,b)=>b.index-a.index||(a.rank||0)-(b.rank||0))){
     const w=words[index],prev=words[index-1],next=words[index+span],tail=words[index+span-1];
     const [a,b,right]=reading;
     if(result[index]!==w||!prev?.confirmed||!next?.confirmed||!w.disputed)continue;
     const repeated=v=>words.some(other=>other.confirmed&&other.word===v.word);
     const local=events.filter(e=>e.t>=Math.max(prev.last+.03,w.at-.04)&&e.t<next.at+.055);
     const paused=min=>gaps.some(g=>g.len>=min&&g.a>=w.at&&g.b<=next.at);
+    if(regroup){
+      const source=words.slice(index,index+span);
+      if(paused(.2)||!source.every(t=>t.disputed)||reading.length!==span-1||
+         ![...source,...reading].every(t=>Object.hasOwn(dict,t.word)))continue;
+      const match=regroupWords(source,reading,dict,local);
+      if(match)result.splice(index,span,...match);
+      continue;
+    }
     // Joining two real words based on spelling alone is unsafe. Require
     // a second confirmed use of the single word and a continuous phone run.
     if(span===2&&reading.length===1){

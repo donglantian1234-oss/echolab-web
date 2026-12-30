@@ -186,14 +186,19 @@ export async function secondPass(x,ort,encoder,decoder,lex,progress){
   return {words:[]}; // Incomplete or looping decode, never merge generated tails.
 }
 
-// Examine only short disagreements bounded by two shared words.
-// These are requests for another listen, not changes to the transcript.
-function possibleSegments(first,context,rows,dict){
-  const out=[];
-  for(let i=1;i+2<rows.length;i++){
-    if(rows[i-1].kind!=='same'||rows[i].kind==='same')continue;
+function inspectDisagreements(first,context,rows,dict){
+  const out=[],unaligned=new Set();
+  for(let i=0;i<rows.length;i++){
+    if(rows[i].kind==='same'||i&&rows[i-1].kind!=='same')continue;
     let end=i+1;
     while(end<rows.length&&rows[end].kind!=='same')end++;
+    // A missing/extra word can shift every substitution in the run.
+    // Never mix one-to-one edits with an unverified change in word count.
+    if(rows.slice(i,end).some(r=>!r.rspan||!r.wspan)){
+      for(let k=i;k<end;k++)unaligned.add(k);
+    }
+    // Only short disagreements bounded by shared words can be resegmented.
+    if(!i||end===rows.length||end-i<2)continue;
     const {ri,wi}=rows[i],span=rows[end]?.ri-ri;
     if(![1,2].includes(span))continue;
     const w=first[ri],prev=first[ri-1],next=first[ri+span];
@@ -219,7 +224,7 @@ function possibleSegments(first,context,rows,dict){
        w.last-w.at<.16||Math.max(...group.map(v=>v.prob))<.45)continue;
     out.push({ri,wi,span});
   }
-  return out;
+  return {segments:out.slice(0,2),unaligned};
 }
 
 // Keep the timed sequence intact here. Changes to word count are deferred
@@ -230,7 +235,7 @@ export function reconcile(first,context,dict={}){
   const {rows,counts}=compare(first,context,false);
   if(counts.same<Math.max(2,Math.ceil(.45*first.length)))return rejected();
   const words=first.map(w=>({...w}));
-  const segments=possibleSegments(first,context,rows,dict).slice(0,2);
+  const {segments,unaligned}=inspectDisagreements(first,context,rows,dict);
   const anchor=(idx,dir)=>{
     for(let n=1;n<=2;n++){
       const item=rows[idx+n*dir];
@@ -250,7 +255,7 @@ export function reconcile(first,context,dict={}){
     }
     if(filler(w.word)||first[r.ri-1]?.word===w.word||first[r.ri+1]?.word===w.word)continue;
     w.disputed=true;
-    if(segments.some(s=>s.ri<=r.ri&&r.ri<s.ri+s.span))continue;
+    if(unaligned.has(i)||segments.some(s=>s.ri<=r.ri&&r.ri<s.ri+s.span))continue;
     if(r.kind!=='changed'||filler(v.word))continue;
     const left=anchor(i,-1),right=anchor(i,1);
     if(!left&&!right)continue;

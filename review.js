@@ -245,8 +245,8 @@ function inspectDisagreements(first,context,rows,dict){
   return {segments:out.filter(s=>s.join||s.regroup||++searches<=2),unaligned};
 }
 
-// Keep the timed sequence intact here. Changes to word count are deferred
-// until the independent phone pass, even when the text sounds plausible.
+// This pass may propose spellings and locate shared boundaries. A language
+// model's confidence is never sufficient to change a single spoken word.
 export function reconcile(first,context,dict={}){
   const rejected=()=>({words:first,accepted:false});
   if(first.length<3||!context.length||context.length>first.length*1.6)return rejected();
@@ -254,14 +254,6 @@ export function reconcile(first,context,dict={}){
   if(counts.same<Math.max(2,Math.ceil(.45*first.length)))return rejected();
   const words=first.map(w=>({...w}));
   const {segments,unaligned}=inspectDisagreements(first,context,rows,dict);
-  const anchor=(idx,dir)=>{
-    for(let n=1;n<=2;n++){
-      const item=rows[idx+n*dir];
-      if(!item||item.kind==='added'||item.kind==='lost')return false;
-      if(item.kind==='same')return true;
-    }
-    return false;
-  };
   for(let i=0;i<rows.length;i++){
     const r=rows[i];
     if(!r.rspan)continue;
@@ -275,30 +267,15 @@ export function reconcile(first,context,dict={}){
     w.disputed=true;
     if(unaligned.has(i)||segments.some(s=>s.ri<=r.ri&&r.ri<s.ri+s.span))continue;
     if(r.kind!=='changed'||filler(v.word))continue;
-    const left=anchor(i,-1),right=anchor(i,1);
-    if(!left&&!right)continue;
-    // Keep a plausible competing ending for listening. This is deliberately
-    // weaker than the evidence required to change the transcript below.
+    if(rows[i-1]?.kind!=='same'&&rows[i+1]?.kind!=='same')continue;
+    if(!Object.hasOwn(dict,v.word)||v.prob<.1)continue;
+    w.candidate=v.word;
+    // A spelling similarity can suggest forms to listen to, never a grade.
     const stem=Math.max(w.word.length,v.word.length)-2;
     const related=v.prob>=.4&&Object.hasOwn(dict,v.word)&&Object.hasOwn(dict,w.word)&&
       Math.min(w.word.length,v.word.length)>=5&&Math.abs(w.word.length-v.word.length)<=2&&
       w.word.slice(0,stem)===v.word.slice(0,stem);
     if(related)w.alternative=v.word;
-    // With two surrounding anchors, a known alternative for an unknown
-    // spelling can be useful at lower confidence. Keep it marked for review.
-    const oov=left&&right&&!Object.hasOwn(dict,w.word)&&Object.hasOwn(dict,v.word)&&
-      w.word.length>=5&&w.word.slice(0,2)===v.word.slice(0,2)&&v.prob>=.4&&w.conf<.7;
-    const functional=weak(w.word)&&weak(v.word);
-    const supported=left&&right?v.prob>=(functional&&w.conf>=.75?.88:.65):v.prob>=.93;
-    if(oov)w.checkText=true;
-    // Inside a run of disagreements the two transcripts can be shifted
-    // by one word. A distant anchor cannot displace a strong timed word.
-    const adjacent=rows[i-1]?.kind==='same'||rows[i+1]?.kind==='same';
-    if(!oov&&!supported||w.conf>=.94&&(v.prob<.93||!adjacent))continue;
-    if(related)w.alternative=w.word;
-    w.word=v.word;
-    w.mark=v.mark;
-    w.refined=true;
   }
   return {accepted:true,words,segments};
 }

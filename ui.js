@@ -19,7 +19,7 @@ export function voicePicker(voice){
 }
 export function scriptBox(value='',id='reference'){
   return '<div class="field"><div class="between"><label for="'+id+'">参考原文 <span class="muted">选填</span></label>'+button('txt','导入 TXT','FileUp','flat','data-input="'+id+'"')+'</div>'+
-    '<textarea id="'+id+'" maxlength="16000" spellcheck="false" placeholder="粘贴要朗读的英文原文">'+esc(value)+'</textarea>'+
+    '<textarea id="'+id+'" maxlength="16000" spellcheck="false" autocorrect="off" autocapitalize="none" placeholder="粘贴要朗读的英文原文">'+esc(value)+'</textarea>'+
     '<p class="hint">有原文可核对漏读、替换和多读。自由发言可留空。</p></div>';
 }
 export function wave(peaks,position=0,height=60){

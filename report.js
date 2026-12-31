@@ -27,7 +27,7 @@ function cautions(s){
 }
 export function report(s){
   const a=s.a,r=s.report;
-  const older=!r.raw.review||r.raw.review==='done'&&!(r.raw.asrVersion>=2);
+  const older=!(r.raw.asrVersion>=3)&&!['failed','partial'].includes(r.raw.review);
   const note=(category,grade)=>{
     const count=a.tasks.filter(t=>t.category===category).length;
     if(category==='pron'&&a.pron.checks.length===count&&count)return count+' 处待核对';
@@ -35,7 +35,7 @@ export function report(s){
   };
   return '<div class="reportHead"><div class="grow"><div class="eyebrow">'+button('history','练习记录','History','flat')+'<span> / </span> 口语分析</div>'+
     '<h1 title="'+esc(r.title)+'">'+esc(r.title)+'</h1><p>'+date(r.time)+'　·　'+duration(a.quality.duration)+'　·　'+a.words.length+' 词 '+(a.quality.cleaned?'　·　已轻度降噪':'')+(s.temporary?'':'　·　已保存在本机')+'</p></div>'+
-    '<div class="actions">'+(older?button('retryModel','重新识别','RefreshCw','sub','title="重新核对分词，保留原录音、校对和练习记录"'):'')+button('export','导出','Download','sub')+button('home','新建分析','Plus','primary')+'</div></div>'+
+    '<div class="actions">'+(older?button('retryModel','重新识别','RefreshCw','sub','title="按原声核对分词和词尾，保留原录音、校对和练习记录"'):'')+button('export','导出','Download','sub')+button('home','新建分析','Plus','primary')+'</div></div>'+
     '<div class="card audioBar">'+player(s.clip.peaks,s.clip.duration,s.rate)+'</div>'+cautions(s)+
     '<div class="grades">'+gradeCard('pron','AudioLines','发音',note('pron',a.pron.grade),a.pron.grade)+
     gradeCard('flow','Activity','流利度',note('flow',a.flow.grade),a.flow.grade)+
@@ -54,11 +54,11 @@ function scriptView(s){
   const state=r.raw.review;
   const upgrade=state==='failed'||state==='partial';
   const subtitle=highlights.size?'点词听原声，橙色标出建议对听的位置。':'点词听原声，选择想练的词或短语。';
-  const status=a.manual?'已校对':state==='done'?'已结合上下文复核':state==='partial'?'部分已复核':'自动转写';
+  const status=a.manual?'已校对':!(r.raw.asrVersion>=3)?'旧版转写':state==='done'&&!a.acousticError?'已按原声核对':state==='partial'?'部分已复核':'自动转写';
   return '<div class="between wrap">'+head('英文文稿',subtitle)+
-    '<div class="actions">'+(upgrade?button('retryModel','重新识别','RefreshCw','sub','title="用上下文复核录音，保留校对和练习记录"'):'')+
+    '<div class="actions">'+(upgrade?button('retryModel','重新识别','RefreshCw','sub','title="按原声重新识别，保留校对和练习记录"'):'')+
     button('editText','校对','PenLine','sub')+button('copyText','复制','Copy','sub')+button('demoAll','示范朗读','Volume2','primary')+'</div></div>'+
-    (state==='failed'?warning('上下文复核未完成，当前显示基础转写。可稍后重新识别。','warn'):'')+
+    (state==='failed'?warning('分词复核未完成，当前显示基础转写。可稍后重新识别。','warn'):'')+
     '<div class="twoCol scriptGrid"><div class="sentences">'+a.groups.map((g,i)=>
       '<div class="sentence '+(i===s.group?'focus':'')+'" data-group="'+i+'">'+
       '<button class="timecode" data-act="mine" '+rangeArgs('phrase',g.lo)+'>'+icon('Play',13)+stamp(g.start)+'</button>'+
@@ -121,6 +121,7 @@ export function focusView(s){
     w?.regrouped?'已根据原声重新分词。请对听确认，暂不评发音。':
     w?.joined?'这段原声可能是一个完整的词。已合并定位，暂不评发音。':
     w?.split?'这段原声可能包含两个词。已分开定位，暂不评发音。':
+    w?.formChoices?'词尾待核对，暂不评发音。点「校对这个词」可选择听到的词形。':
     w?.uncertainEnd!=null?'词尾和下一词不易分开，建议听所在短语。':
     w?.disputed?'两次识别有分歧，请先对听核对。':
     w?.short?'短词放在短语里一起听。':'';
@@ -235,10 +236,11 @@ export function editDialog(s,index){
   const w=s.a.words[index];
   const original=s.report.initialWords||s.report.raw.firstWords;
   if(w)return '<div class="field"><label for="correctedWord">把 “'+esc(w.word)+'” 改为</label>'+
-    '<input id="correctedWord" lang="en" type="text" maxlength="120" value="'+esc(w.display)+'" autofocus>'+
+    '<input id="correctedWord" lang="en" spellcheck="false" autocorrect="off" autocapitalize="none" type="text" maxlength="120" value="'+esc(w.display)+'" autofocus>'+
+    (w.formChoices?'<div class="actions wrap">'+w.formChoices.map(f=>button('chooseForm',esc(f),'','sub','data-form="'+esc(f)+'"')).join('')+'</div>':'')+
     '<p class="hint">只改文稿，保留原声。手动改过的词不计发音分。</p></div>'+
     '<div class="actions">'+button('editText','校对全文','','sub')+button('saveWord','保存','Check','primary',dIndex(index))+'</div>';
-  return '<div class="field"><label for="edited">校对识别文稿</label><textarea id="edited" rows="8" maxlength="16000" spellcheck="true" lang="en">'+esc(s.a.transcript)+'</textarea>'+
+  return '<div class="field"><label for="edited">校对识别文稿</label><textarea id="edited" rows="8" maxlength="16000" spellcheck="false" autocorrect="off" autocapitalize="none" lang="en">'+esc(s.a.transcript)+'</textarea>'+
    '<p class="hint">只改文稿，保留原声和跟读。手动改过的词不计发音分。</p></div>'+
    (original?'<details class="soundNotes"><summary>查看初次转写 '+icon('ChevronDown',14)+'</summary><p lang="en" class="readable">'+esc(original.map(w=>w.word).join(' '))+'</p>'+
     button('useInitial','填入初次转写','Undo2','flat')+'</details>':'')+

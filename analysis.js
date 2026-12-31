@@ -248,7 +248,7 @@ export function analyze(raw,reference='',manual=''){
     if(row.kind==='same'&&row.mark)w.referenceEnd=row.mark;
     // The text remains unchanged. For very close near-matches, compare the target
     // phone sequence independently. Never substitute target text into ASR results.
-    if(row.kind==='changed'&&row.rspan===1&&row.wspan===1&&!w.manual){
+    if(row.kind==='changed'&&row.rspan===1&&row.wspan===1&&!w.manual&&!w.formChoices){
       const t=script[row.ri].word;
       const short=words.length<=3,similar=nearSpelling(w.word,t);
       if(Object.hasOwn(raw.dict,t)&&similar&&t.slice(0,3)===w.word.slice(0,3))w.referenceForm=t;

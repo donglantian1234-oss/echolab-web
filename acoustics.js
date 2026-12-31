@@ -112,6 +112,7 @@ function status(w,raw){
   if(raw.quality.noisy||raw.quality.clipped){w.reason='录音质量影响判断';return}
   if(w.short){w.reason='放入短语一起听';return}
   if(w.uncertainEnd!=null){w.reason='词尾和下一词的声音难以分开';return}
+  if(w.formChoices){w.reason='词尾待核对，暂不评发音';return}
   if(w.disputed){w.reason='两次识别有分歧，暂不评发音';return}
   if(w.manual&&!w.target){w.reason='已手动校对，建议重录验证';return}
   if(!w.confirmed&&w.conf<.46&&!w.target){w.reason='转写不够确定，暂不评发音';return}
@@ -174,7 +175,7 @@ function listeningChecks(words,raw){
   const candidates=[],corroborated=new Set();
   for(const w of words){
     const list=w.phones;
-    if(w.short||w.inserted||w.split||w.joined||w.regrouped||w.uncertainEnd!=null||(w.manual&&!w.originalForm)||w.end-w.start<.15||list.length<4||
+    if(w.formChoices||w.short||w.inserted||w.split||w.joined||w.regrouped||w.uncertainEnd!=null||(w.manual&&!w.originalForm)||w.end-w.start<.15||list.length<4||
        (!w.confirmed&&!w.target&&w.conf<.46)||!aligned(list[0])||
        !list.some(p=>p.vowel&&aligned(p))||
        list.filter(aligned).length<Math.max(3,Math.ceil(list.length*.55)))continue;

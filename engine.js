@@ -1,5 +1,6 @@
 import * as ort from './runtime/ort.js';
 import {RATE, clamp, prepare, windows, fbank, toWav, pitchTrace, sibilantEnd} from './signal.js';
+import {verifyWords} from './verbatim.js';
 import {secondPass,reconcile,reviewRanges,resolveSegments} from './review.js';
 
 ort.env.wasm.numThreads=1;
@@ -144,15 +145,15 @@ async function review(x,blocks,first){
   const rawWords=[],proposals=[];
   let refined=0,attempted=0;
   try{
-    report('准备上下文复核',.33,'首次使用会下载约 46 MB');
-    const encoder=await session('context',p=>report('准备上下文复核',.33+.04*p));
-    const decoder=await session('language',p=>report('准备上下文复核',.37+.08*p));
+    report('准备分词模型',.33,'首次使用会下载约 46 MB');
+    const encoder=await session('context',p=>report('准备分词模型',.33+.04*p));
+    const decoder=await session('language',p=>report('准备分词模型',.37+.08*p));
     if(!reviewVocab)reviewVocab=JSON.parse(new TextDecoder().decode(await load('pieces')));
     for(const [i,{a,b,words}] of ranges.entries()){
       if(words.length<3){rawWords.push(...words);continue}
       attempted++;
       const detail='第 '+(i+1)+' / '+ranges.length+' 段';
-      const update=n=>report('结合上下文复核英文',.45+.15*(i+n)/ranges.length,detail);
+      const update=n=>report('核对单词边界',.45+.15*(i+n)/ranges.length,detail);
       update(0);
       // Independent channel: unmodified PCM, without the first-pass noise gate.
       const {words:context,reconsider}=await secondPass(x.subarray(Math.round(a*RATE),Math.round(b*RATE)),ort,encoder,decoder,reviewVocab,update);
@@ -175,7 +176,7 @@ async function review(x,blocks,first){
     if(rawWords.length!==first.length||!refined)return {rawWords:first,review:'uncertain'};
     return {rawWords,firstWords:first,review:refined===attempted?'done':'partial',proposals};
   }catch(e){
-    console.warn('Context review unavailable',e.message);
+    console.warn('Segmentation review unavailable',e.message);
     return {rawWords:first,review:'failed'};
   }finally{
     // Leave headroom for the phoneme and speech synthesis models on mobile.
@@ -191,7 +192,7 @@ async function analyze(x,reference){
   const {quality,data,energy,gaps}=prepare(x);
   const blocks=windows(data.length,gaps,energy).filter(([a,b])=>b>quality.start&&a<quality.end&&energy.slice(Math.floor(a*100),Math.floor(b*100)).some(e=>e>.0008));
   const slice=(a,b)=>data.subarray(Math.round(a*RATE),Math.round(b*RATE));
-  const first=[],events=[];
+  const first=[],events=[],unfiltered=[];
   report('准备英语转写',.04);
   for(const name of ['encoder','decoder','joiner'])await session(name,n=>report('准备英语转写',name==='encoder'?.04+n*.18:.225,'首次使用会下载模型'));
   for(const [i,[a,b]] of blocks.entries()){
@@ -202,21 +203,38 @@ async function analyze(x,reference){
   const {proposals=[],...transcription}=await review(x,blocks,first);
   report('匹配词典读音',.6);
   const dict=await dictionary([...first,...transcription.rawWords,...proposals.flatMap(p=>p.reading)]
-    .map(w=>w.word+' '+(w.alternative||'')).join(' ')+' '+reference);
+    .map(w=>w.word+' '+(w.candidate||'')).join(' ')+' '+reference);
   let acousticError=false;
   try{
     await session('phones',n=>report('加载发音分析模型',.61+n*.1,'首次使用会下载模型'));
     for(const [i,[a,b]] of blocks.entries()){
       report('定位元音、辅音与词尾',.71+.26*i/blocks.length,'第 '+(i+1)+' / '+blocks.length+' 段');
-      events.push(...await acoustic(slice(a,b),a));
+      const block=await acoustic(slice(a,b),a);
+      events.push(...block);
+      // Keep scoring on cleaned audio. Check competing readings before
+      // suppression can attenuate a weak sound at a word boundary.
+      if(quality.cleaned&&!quality.noisy&&!quality.low&&!quality.clipped&&
+         transcription.rawWords.some(w=>w.candidate&&w.at>=a&&w.at<b)){
+        try{unfiltered.push(...await acoustic(x.subarray(Math.round(a*RATE),Math.round(b*RATE)),a))}
+        catch{unfiltered.push(...block)}
+      }else unfiltered.push(...block);
     }
   }catch(error){
     console.warn('Phonetic analysis unavailable',error.message);
-    events.length=0;acousticError=true;
+    events.length=0;unfiltered.length=0;acousticError=true;
+  }
+  report('按原声核对词尾',.97);
+  const segmented=resolveSegments(transcription.rawWords,proposals,dict,events,quality,gaps);
+  const rawWords=await verifyWords(segmented,lexicon,unfiltered,quality,async(a,b)=>{
+    try{return await acoustic(x.subarray(Math.round(a*RATE),Math.round(b*RATE)),a)}
+    catch{return []}
+  });
+  if(rawWords.some(w=>w.formChoices)){
+    Object.assign(dict,await dictionary(rawWords.flatMap(w=>w.formChoices||[]).join(' ')));
+    transcription.firstWords=first;
   }
   report('核对停顿和节奏',.98);
-  const rawWords=resolveSegments(transcription.rawWords,proposals,dict,events,quality,gaps);
-  return {...transcription,rawWords,asrVersion:2,events,quality,gaps,dict,acousticError,energy:Float32Array.from(energy),pitch:pitchTrace(data,energy)};
+  return {...transcription,rawWords,asrVersion:3,events,quality,gaps,dict,acousticError,energy:Float32Array.from(energy),pitch:pitchTrace(data,energy)};
 }
 function sentences(text){
   const out=[];

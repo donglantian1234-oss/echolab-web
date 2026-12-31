@@ -438,6 +438,7 @@ async function act(el){
     case 'reloadWave':return showWaves(s);
     case 'editWord':
       modal('校对单词',editDialog(s,i));$('#correctedWord').select();return;
+    case 'chooseForm':$('#correctedWord').value=el.dataset.form;return;
     case 'saveWord':{
       const word=checkText($('#correctedWord').value,false);
       const ws=s.a.words;

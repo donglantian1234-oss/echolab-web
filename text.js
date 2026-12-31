@@ -80,7 +80,7 @@ export function sentence(words){
   }).join(' ');
 }
 export function corrected(raw,text){
-  if(!text)return raw.map((w,i)=>({...w,index:i,rawIndex:i,display:w.word,mark:w.mark||''}));
+  if(!text)return raw.map((w,i)=>({...w,index:i,rawIndex:i,display:w.display||w.word,mark:w.mark||''}));
   const ts=tokens(text);
   if(!ts.length)throw Error('请在文稿中填写英文单词。');
   const rows=compare(raw,ts,false).rows;
@@ -89,8 +89,8 @@ export function corrected(raw,text){
     if(!row.wspan)continue;
     const source=row.rspan?raw[row.ri]:null;
     const at=source?.at??raw[row.ri]?.at??raw.at(-1)?.last??0;
-    result.push({...source,...ts[row.wi],index:row.wi,at,last:source?.last??at,conf:source?.conf??0,
-      rawIndex:source?row.ri:null,manual:row.kind!=='same',inserted:!source});
+    result.push({...source,...ts[row.wi],index:row.wi,at,last:source?.last??at,conf:source?source.conf:0,
+      rawIndex:source?row.ri:null,manual:row.kind!=='same',inserted:!source||!!source.inserted});
   }
   return result;
 }

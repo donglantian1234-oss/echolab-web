@@ -194,3 +194,14 @@ th{background:#f5f7fc;font-size:13px;white-space:nowrap;color:#52627d}
 }
 @media(max-width:374px){.brand{font-size:17px}.brand img{width:25px;height:25px}nav{gap:10px}.btn.lg{padding:9px 12px}.privacy{font-size:11px}.drop .btn.lg{padding-inline:10px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+
+.speechMode{padding:0 4px}
+.speechMode b{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px}
+.speechMode .hint{margin:3px 0 0;font-size:13px}
+.speechMode .btn{padding:4px 0 4px 10px;white-space:nowrap}
+.kindSelect select{font-size:15px}
+.setupOptions .field:first-of-type{flex:initial}
+#refField{flex:1;display:grid}
+.kindNote{background:#f4f7ff;border-radius:12px;padding:15px;font-size:14px;align-self:start;line-height:1.8}
+.field input:is([type=url],[type=password]){border:1px solid #dce2f5;border-radius:10px;width:100%;padding:12px 14px}

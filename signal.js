@@ -184,6 +184,9 @@ export function wavePeaks(data,n=520){
   const top=Math.max(.001,pct(values,.985));
   return values.map(v=>Math.min(1,(v/top)**.72));
 }
+// Signed PCM16 is decoded as n / 32768. Make that conversion reversible
+// for all 65,536 codes, including the endpoints.
+export const pcm16=x=>Math.min(32767,Math.round(clamp(x,-1,1)*32768));
 export function toWav(data,sr=RATE){
   const v=new DataView(new ArrayBuffer(data.length*2+44));
   const str=(offset,s)=>{for(let i=0;i<s.length;i++)v.setUint8(offset+i,s.charCodeAt(i))};
@@ -191,7 +194,7 @@ export function toWav(data,sr=RATE){
   v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
   v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
   str(36,'data');v.setUint32(40,data.length*2,true);
-  data.forEach((x,i)=>v.setInt16(44+i*2,Math.round(clamp(x,-1,1)*32767),true));
+  data.forEach((x,i)=>v.setInt16(44+i*2,pcm16(x),true));
   return new Blob([v.buffer],{type:'audio/wav'});
 }
 // 20 ms pitch samples from a 40 ms window, normalized autocorrelation at 8 kHz.

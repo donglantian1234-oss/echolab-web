@@ -1,4 +1,4 @@
-import {RATE,toWav,wavePeaks,clamp} from './signal.js';
+import {RATE,toWav,wavePeaks,clamp,pcm16} from './signal.js';
 const cancelError=()=>new DOMException('已取消','AbortError');
 let worker,seq=0;
 const work=new Map();
@@ -54,6 +54,8 @@ export async function decode(file,limit=300){
     const channel=audio.getChannelData(c);
     for(let i=0;i<x.length;i++)x[i]+=channel[i]/audio.numberOfChannels;
   }
+  // Analyze exactly what will be preserved in a report, also for MP3 and float WAV.
+  for(let i=0;i<x.length;i++)x[i]=pcm16(x[i])/32768;
   return clip(x,file.name);
 }
 function clip(x,name){

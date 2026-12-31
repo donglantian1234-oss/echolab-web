@@ -3,7 +3,8 @@ import {exercise,differenceClip} from './analysis.js';
 import {wavePair} from './waveforms.js';
 import {ipa,cueText} from './acoustics.js';
 import {weak} from './text.js';
-const tabs=[['script','文稿对听','FileText'],['pron','发音','AudioLines'],['flow','流利度','Activity'],['diff','原文对照','SpellCheck'],['train','跟读练习','Mic']];
+import {usesText} from './views.js';
+const tabs=[['today','今日重点','Sparkles'],['script','文稿对听','FileText'],['pron','发音','AudioLines'],['flow','流利度','Activity'],['diff','原文对照','SpellCheck'],['train','跟读练习','Mic']];
 const badge=(text,style='')=>'<span class="badge '+style+'">'+text+'</span>';
 const phonetic=w=>w.phones.length?'/'+w.phones.map(p=>p.symbol).join(' ')+'/':'';
 const warning=(s,theme='')=>'<div class="notice '+theme+'">'+icon('Info',17)+'<span>'+s+'</span></div>';
@@ -23,29 +24,66 @@ function cautions(s){
   if(q.noisy)items.push('背景声较强，部分分数已暂停显示。建议靠近麦克风，换到更安静的环境。');
   if(q.clipped)items.push('录音中有明显削波。请稍微远离麦克风，降低输入音量后再录。');
   if(q.low)items.push('音量偏低，部分轻读音可能难以定位。');
+  if(s.a.incomplete)items.push(s.report.raw.tailFrom!=null?
+    '录音末尾还有声音，文稿可能不完整。已暂停整段估分。'+button('tail','听结尾','Play','flat'):
+    '部分转写没有对应的时间位置，已暂停整段估分。');
   return items.map(t=>warning(t,'warn')).join('');
 }
 export function report(s){
   const a=s.a,r=s.report;
-  const older=!(r.raw.asrVersion>=3)&&!['failed','partial'].includes(r.raw.review);
+  const withText=usesText(r.kind);
+  const engine=r.raw.provider==='doubao'?'豆包转写':'本机转写';
+  const older=!(r.raw.asrVersion>=4)&&!['failed','partial'].includes(r.raw.review);
   const note=(category,grade)=>{
     const count=a.tasks.filter(t=>t.category===category).length;
     if(category==='pron'&&a.pron.checks.length===count&&count)return count+' 处待核对';
     return count?'建议对听 '+count+' 处':grade==null?'可比声音不足':'未发现明显问题';
   };
   return '<div class="reportHead"><div class="grow"><div class="eyebrow">'+button('history','练习记录','History','flat')+'<span> / </span> 口语分析</div>'+
-    '<h1 title="'+esc(r.title)+'">'+esc(r.title)+'</h1><p>'+date(r.time)+'　·　'+duration(a.quality.duration)+'　·　'+a.words.length+' 词 '+(a.quality.cleaned?'　·　已轻度降噪':'')+(s.temporary?'':'　·　已保存在本机')+'</p></div>'+
+    '<h1 title="'+esc(r.title)+'">'+esc(r.title)+'</h1><p>'+(r.kind&&r.kind!=='general'?esc(r.kind)+' · ':'')+engine+' · '+date(r.time)+' · '+duration(a.quality.duration)+' · '+a.words.length+' 词 '+(a.quality.cleaned?' · 已轻度降噪':'')+(s.temporary?'':' · 已保存在本机')+'</p></div>'+
     '<div class="actions">'+(older?button('retryModel','重新识别','RefreshCw','sub','title="按原声核对分词和词尾，保留原录音、校对和练习记录"'):'')+button('export','导出','Download','sub')+button('home','新建分析','Plus','primary')+'</div></div>'+
     '<div class="card audioBar">'+player(s.clip.peaks,s.clip.duration,s.rate)+'</div>'+cautions(s)+
-    '<div class="grades">'+gradeCard('pron','AudioLines','发音',note('pron',a.pron.grade),a.pron.grade)+
+    '<section class="card reportBody"><div class="tablist" role="group" aria-label="分析项目">'+tabs.filter(([id])=>id!=='diff'||withText).map(([id,label,ic])=>'<button data-act="tab" data-tab="'+id+'" aria-pressed="'+(s.tab===id)+'" class="'+(s.tab===id?'selected':'')+'">'+icon(ic,17)+label+(id==='train'&&r.takes.length?' <span class="number">'+r.takes.length+'</span>':'')+'</button>').join('')+'</div>'+
+    '<div class="tabPane" id="pane">'+pane(s)+'</div></section>'+
+    '<div class="grades'+(withText?'':' twoGrades')+'">'+gradeCard('pron','AudioLines','发音',note('pron',a.pron.grade),a.pron.grade)+
     gradeCard('flow','Activity','流利度',note('flow',a.flow.grade),a.flow.grade)+
-    gradeCard('diff','SpellCheck','原文准确度',a.diff?(a.diff.edits?a.diff.edits+' 处文字差异':'与原文一致'):'可选填参考稿',a.diff?.accuracy,'%')+'</div>'+
-    '<div class="caveat">'+icon('Info',15)+'<span>发音与流利度为参照 PTE 量表的练习估分，非官方成绩。原文准确度仅反映文字匹配。</span>'+button('guide','评分说明','','flat')+'</div>'+
-    '<section class="card reportBody"><div class="tablist" role="group" aria-label="分析项目">'+tabs.map(([id,label,ic])=>'<button data-act="tab" data-tab="'+id+'" aria-pressed="'+(s.tab===id)+'" class="'+(s.tab===id?'selected':'')+'">'+icon(ic,17)+label+(id==='train'&&r.takes.length?' <span class="number">'+r.takes.length+'</span>':'')+'</button>').join('')+'</div>'+
-    '<div class="tabPane" id="pane">'+pane(s)+'</div></section>';
+    (withText?gradeCard('diff','SpellCheck','原文匹配度',a.diff?(a.diff.edits?a.diff.edits+' 处文字差异':'与原文一致'):'可选填参考稿',a.diff?.accuracy,'%'):'')+'</div>'+
+    '<div class="caveat">'+icon('Info',15)+'<span>参照 PTE 量表的练习估分，非官方成绩。'+(withText?'原文匹配度只反映文字差异。':'仅凭回答录音不评内容。')+'</span>'+button('guide','评分说明','','flat')+'</div>';
 }
 export function pane(s){
-  return ({script:scriptView,pron:pronView,flow:flowView,diff:diffView,train:practiceView})[s.tab](s);
+  return ({today:todayView,script:scriptView,pron:pronView,flow:flowView,diff:diffView,train:practiceView})[s.tab](s);
+}
+function todayView(s){
+  const a=s.a,plan=a.plan;
+  const rest=a.tasks.map((t,i)=>i).filter(i=>!plan.includes(i));
+  const index=plan.includes(s.point)?s.point:plan[0],task=a.tasks[index];
+  const other=rest.length?'<details class="otherTasks"><summary>其他对听片段 · '+rest.length+' 处</summary>'+rest.map(i=>{
+    const t=a.tasks[i];
+    return '<button class="taskLink" data-act="task" '+dIndex(i)+'>'+badge(t.tag,t.review?'neutral':'')+'<span>'+esc(t.text)+'</span>'+icon('Headphones',16)+'</button>';
+  }).join('')+'</details>':'';
+  if(!task){
+    const uncertain=a.incomplete||a.acousticError||a.pron.grade==null||a.flow.grade==null;
+    return noPriority(uncertain?'先听原声，核对文稿':'这一遍没有明显需要纠正的地方',
+      rest.length?'以下片段仅供对听，不据此判错。':uncertain?'目前没有足够把握推荐专项纠音。':'可以自选短语，听示范后再复述一遍。')+other;
+  }
+  const done=plan.filter(i=>takesFor(s,a.tasks[i]).length).length;
+  const title=t=>t.gap?'衔接停了约 '+t.gap.len.toFixed(2)+' 秒':t.interruption?t.tag:
+    t.tag==='重音'?'听重音落在哪一拍':t.tag+' · 对听 /'+esc(a.words[t.lo].cues[0]?.expected)+'/';
+  const pick=plan.map((i,k)=>{
+    const t=a.tasks[i],count=takesFor(s,t).length;
+    return '<button class="focusPick" data-act="point" '+dIndex(i)+' aria-pressed="'+(i===index)+'">'+
+      '<span class="ord">'+(k+1)+'</span><span><strong lang="en">'+esc(t.text)+'</strong><small>'+title(t)+'</small></span>'+
+      '<small>'+(count?'已练 '+count+' 次':stamp(t.gap?.a??t.start))+'</small></button>';
+  }).join('');
+  const w=a.words[task.lo];
+  return '<div class="planTop"><h2>今天先练这 '+plan.length+' 处</h2><span>已练 '+done+' / '+plan.length+'</span></div>'+
+    '<div class="dayGrid"><div class="dayList">'+pick+'</div><section class="listenNow" aria-live="polite">'+
+    '<div class="between">'+badge(task.category==='pron'?'发音 · '+task.tag:'流利度 · '+task.tag,task.category==='pron'?'':'good')+
+    (task.category==='pron'&&w.score!=null&&!task.cue?.stress?'<small>音素匹配 '+w.score+' / 100</small>':'')+'</div>'+
+    '<h3 lang="en">'+esc(task.text)+'</h3><p>'+esc(task.action)+'</p>'+
+    wavePair(task,button('task','开始跟读','Mic','primary',dIndex(index)))+
+    '<details class="soundNotes"><summary>为什么练这里？</summary><p>'+issueHint(task,a)+'</p>'+
+    (task.category==='pron'?soundTable(w):'')+'</details></section></div>'+other;
 }
 function scriptView(s){
   const a=s.a,r=s.report;
@@ -54,9 +92,9 @@ function scriptView(s){
   const state=r.raw.review;
   const upgrade=state==='failed'||state==='partial';
   const subtitle=highlights.size?'点词听原声，橙色标出建议对听的位置。':'点词听原声，选择想练的词或短语。';
-  const status=a.manual?'已校对':!(r.raw.asrVersion>=3)?'旧版转写':state==='done'&&!a.acousticError?'已按原声核对':state==='partial'?'部分已复核':'自动转写';
+  const status=a.manual?'已校对':r.raw.provider==='doubao'?'豆包转写 · 未润色':!(r.raw.asrVersion>=4)?'旧版转写':state==='done'&&!a.acousticError?'已按原声核对':state==='partial'?'部分已复核':'自动转写';
   return '<div class="between wrap">'+head('英文文稿',subtitle)+
-    '<div class="actions">'+(upgrade?button('retryModel','重新识别','RefreshCw','sub','title="按原声重新识别，保留校对和练习记录"'):'')+
+    '<div class="actions">'+(s.cloud?button('retryModel','豆包重转','RefreshCw','sub'):upgrade?button('retryModel','重新识别','RefreshCw','sub','title="按原声重新识别，保留校对和练习记录"'):'')+
     button('editText','校对','PenLine','sub')+button('copyText','复制','Copy','sub')+button('demoAll','示范朗读','Volume2','primary')+'</div></div>'+
     (state==='failed'?warning('分词复核未完成，当前显示基础转写。可稍后重新识别。','warn'):'')+
     '<div class="twoCol scriptGrid"><div class="sentences">'+a.groups.map((g,i)=>
@@ -65,7 +103,7 @@ function scriptView(s){
       '<div class="grow"><div class="spoken" lang="en">'+a.words.slice(g.lo,g.hi+1).map(w=>{
         const previous=a.words[w.index-1];
         let spelling=w.display||w.word;
-        if(!w.index||/^i($|')/.test(w.word)||/[.!?]/.test(previous?.mark||''))spelling=spelling[0].toUpperCase()+spelling.slice(1);
+        if((a.manual||!r.raw.providerText)&&(!w.index||/^i($|')/.test(w.word)||/[.!?]/.test(previous?.mark||'')))spelling=spelling[0].toUpperCase()+spelling.slice(1);
         const flag=highlights.has(w.index),verify=uncertain.has(w.index);
         return '<button data-act="word" data-word="'+w.index+'" '+dIndex(w.index)+' class="'+(flag?'attention ':verify?'low ':'')+
           (w.index===s.focus?'chosen':'')+'"'+(flag?' title="建议对听"':verify?' title="转写待核对"':'')+'>'+esc(spelling+w.mark)+'</button>';
@@ -214,6 +252,9 @@ function practiceView(s){
   const delta=prev?.score!=null&&r?.score!=null?r.score-prev.score:null;
   const status=delta==null?'':delta===0?'与上次持平':(delta>0?'比上次提高 ':'比上次低 ')+Math.abs(delta)+' 分';
   const isWord=t.type==='word';
+  const progress=r?.transition?esc(r.transition.label)+' · 停顿 '+r.transition.before.toFixed(2)+' 秒 → '+
+    (r.transition.now?r.transition.now.toFixed(2)+' 秒':'未检出明显间隔'):
+    isWord&&t.initialScore!=null&&r?.score!=null&&!t.cue?.stress?'音素匹配　原录音 '+t.initialScore+' → 本次 '+r.score:'';
   return '<div class="twoCol trainGrid"><div class="queue">'+head('练习片段','可在文稿中自选练习。')+
     items.map((v,i)=>'<button class="pick '+(v.key===t.key&&v.text===t.text?'on':'')+'" data-act="task" '+dIndex(i)+'>'+
        '<span class="between">'+badge(v.tag)+'<small>'+(v.review?stamp(v.start)+' · ':'')+takesFor(s,v).length+' 次</small></span><b lang="en">'+esc(v.text)+'</b></button>').join('')+'</div>'+
@@ -221,13 +262,16 @@ function practiceView(s){
     '<label class="loop"><input id="loop" type="checkbox" '+(s.loop?'checked':'')+'>'+icon('Repeat2',15)+'循环对听</label></div>'+
     '<h3 lang="en">'+esc(t.text)+'</h3><p>'+esc(t.action)+'</p>'+formPicker(t)+
     wavePair(t,r?button('origTask','听初次录音','Play','flat'):'',{take:r?.id,takeGap:r?.gap})+
-    '<div class="actions recordRow">'+button('retake',r?'再录一次':'开始跟读','Mic','primary lg')+button('takeFile','上传练习','Upload','flat')+'</div></div>'+
+    '<div class="actions recordRow">'+button('retake',r?'再录一次':'开始跟读','Mic','primary lg')+button('takeFile','上传练习','Upload','flat')+'</div>'+
+    '<p class="hint">'+(s.cloud?'跟读音频会发送给豆包转写。':'本次跟读使用本机转写。')+'</p></div>'+
     (r?'<div class="takeResult"><div class="between wrap"><div><h3>第 '+rows.length+' 次跟读</h3><p>'+status+'</p></div><div class="takeScore">'+(r.score!=null?r.score+' <small>/ 100</small>':'暂不评分')+'</div></div>'+
+      (progress?'<p><b>'+progress+'</b></p>':'')+
       '<p>'+esc(r.feedback)+'</p><p>识别文稿　<span lang="en">'+esc(r.spoken)+'</span></p>'+
       (r.compare?'<details class="soundNotes"><summary>查看音标对照 '+icon('ChevronDown',14)+'</summary>'+soundTable(r.compare)+'</details>':'')+
       (!isWord?'<div class="inline">'+badge('声音匹配 '+val(r.phone,' 分','待核对'))+badge('衔接 '+val(r.pause,' 分','待核对'),'good')+'</div>':'')+
       '<div class="actions">'+button('takePlay','听本次','Play','sub','data-id="'+r.id+'"')+
-        (prev?button('compareLast','上次 / 本次','Headphones','sub'):'')+'</div></div>':'')+
+        (prev?button('compareLast','上次 / 本次','Headphones','sub'):'')+
+        (isWord&&s.a.words[t.lo]&&s.a.words.length>1?button('backToPhrase','放回短语练','Mic','primary',dIndex(t.lo)):'')+'</div></div>':'')+
     '<p class="hint practiceNote">'+(isWord?'单词分根据本次可定位的声音计算。':t.type==='link'?'连读分参考声音匹配 40% 和衔接 60%。':'短语分参考声音匹配 70% 和衔接 30%。')+' 单词有差异或声音证据不足时，先对听再重录。练习分不等于考试分数。</p>'+
     (rows.length?'<div class="rowHeader"><h3>本片段练习记录</h3></div>'+rows.toReversed().map((v,i)=>'<div class="takeHistory"><span>第 '+(rows.length-i)+' 次</span><small>'+date(v.time)+'</small><b>'+val(v.score,' 分','待核对')+'</b>'+only('takePlay','回放第 '+(rows.length-i)+' 次','Play','data-id="'+v.id+'"','sub')+only('removeTake','删除这次跟读','Trash2','data-id="'+v.id+'"','trash')+'</div>').join(''):'')+
     '</div></div>';

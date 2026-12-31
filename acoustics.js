@@ -115,7 +115,7 @@ function status(w,raw){
   if(w.formChoices){w.reason='词尾待核对，暂不评发音';return}
   if(w.disputed){w.reason='两次识别有分歧，暂不评发音';return}
   if(w.manual&&!w.target){w.reason='已手动校对，建议重录验证';return}
-  if(!w.confirmed&&w.conf<.46&&!w.target){w.reason='转写不够确定，暂不评发音';return}
+  if(w.approximate||(!w.confirmed&&w.conf!=null&&w.conf<.46&&!w.target)){w.reason='转写不够确定，暂不评发音';return}
   if(seen.length/list.length<.7||!seen.some(x=>x.vowel&&x.hit)||!first.event||first.event.c<.31){
     w.reason='可对比的声音偏少';return;
   }
@@ -125,7 +125,7 @@ function status(w,raw){
   }
   const diffs=seen.filter(x=>!x.hit);
   const matches=seen.filter(x=>x.hit).length;
-  if(matches<2||matches/list.length<.5||w.conf<.18||w.target&&matches/list.length<.64){w.reason='词形或读音需核对';return}
+  if(matches<2||matches/list.length<.5||w.conf!=null&&w.conf<.18||w.target&&matches/list.length<.64){w.reason='词形或读音需核对';return}
   for(const item of diffs){
     if(item.event.c<.72)continue;
     const i=list.indexOf(item);
@@ -176,7 +176,7 @@ function listeningChecks(words,raw){
   for(const w of words){
     const list=w.phones;
     if(w.formChoices||w.short||w.inserted||w.split||w.joined||w.regrouped||w.uncertainEnd!=null||(w.manual&&!w.originalForm)||w.end-w.start<.15||list.length<4||
-       (!w.confirmed&&!w.target&&w.conf<.46)||!aligned(list[0])||
+       w.approximate||(!w.confirmed&&!w.target&&w.conf!=null&&w.conf<.46)||!aligned(list[0])||
        !list.some(p=>p.vowel&&aligned(p))||
        list.filter(aligned).length<Math.max(3,Math.ceil(list.length*.55)))continue;
     const variants=raw.dict[w.target||w.word]||[];

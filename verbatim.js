@@ -79,7 +79,7 @@ function locateStem(stem,list,w){
   }
   return matches.length===1?matches[0]:-1;
 }
-function evidence(group,w,span){
+function evidence(group,w,span,anchor){
   const {list,right}=span,{stem,root,tails}=group;
   const j=locateStem(stem,list,w);
   if(j<0)return;
@@ -91,8 +91,13 @@ function evidence(group,w,span){
     /^[DT]$/.test(tail.at(-1))&&/^[PTKBDG]$/.test(right.p));
   if(!rest.length){
     if(shared&&close)return {ambiguous:true};
-    if(!close||right.c<.5)return;
-    return {name:root,base:true,strong:last.c>=.75&&right.c>=.7};
+    if(!close)return;
+    // The end of a short crop can weaken the next phone. Accept a
+    // quieter onset only when the full window places that exact phone
+    // at the same boundary (within two frames). Keep the stem checks.
+    const stable=anchor?.p===right.p&&anchor.c>=.85&&Math.abs(right.t-anchor.t)<=.04;
+    if(right.c<.5&&!stable)return;
+    return {name:root,base:true,strong:last.c>=.75&&(right.c>=.7||stable)};
   }
   if(rest[0].t-last.t>.2||rest.length>2)return;
   for(const [name,tail] of tails){
@@ -165,7 +170,7 @@ export async function verifyWords(words,dict,events,quality,listen){
         const recheck=async(before,after)=>{
           budget--;
           const retry=await listen(Math.max(0,w.at-before),next.at+after);
-          return evidence(group,w,interval(words,i,dict,retry));
+          return evidence(group,w,interval(words,i,dict,retry),span.right);
         };
         const again=await recheck(.142,.22);
         if(again?.base&&!again.weakTail){

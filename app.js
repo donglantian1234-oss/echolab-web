@@ -8,10 +8,15 @@ import {cueText} from './acoustics.js';
 import {report,pane,focusView,taskList,editDialog,exportOptions,formPicker} from './report.js';
 import {exportFile} from './export.js';
 import {pairItems,showWaves,waveTick} from './waveforms.js';
+import {speechSettings,usesText,referenceField} from './views.js';
+import {connection,speechRequest,transcribeClip} from './speech.js';
+const desktop=document.documentElement.dataset.speech==='desktop';
+let upload;
 const root=$('#workspace');
 const dialog=$('#modal');
 const s={page:'studio',clip:null,a:null,report:null,rows:[],voice:'bella',rate:1,reference:'',tab:'script',
-  focus:-1,group:0,task:null,temporary:false,loop:false,editRef:false};
+  focus:-1,group:0,task:null,temporary:false,loop:false,editRef:false,kind:'general',point:0,
+  remote:desktop?{origin:location.origin}:null,cloud:desktop};
 let mic=null,micPending=false,job=false,filePurpose='studio',textTarget='reference',serial=0,recordSession=0,cursor=0;
 let activityBtn;
 const still=()=>{stop();cursor=0;s.loop=false};
@@ -28,7 +33,8 @@ function feedback(e){
   }else toast(msg,true);
 }
 function initialFocus(){
-  const target=s.a.tasks[0];
+  s.point=s.a.plan[0]??-1;
+  const target=s.a.tasks[s.point]||s.a.tasks[0];
   s.focus=target?.focus[0]??-1;
   s.group=s.a.words[s.focus]?.group??0;
 }
@@ -89,7 +95,7 @@ async function route(hash=location.hash){
   if(dialog.open)dismiss();
   s.rows=await history();
   if(id!==serial)return;
-  const r=hash.match(/^#report\/([a-z0-9-]{1,90})(?:\/(script|flow|diff|pron|train))?$/);
+  const r=hash.match(/^#report\/([a-z0-9-]{1,90})(?:\/(today|script|flow|diff|pron|train))?$/);
   if(r){
     try{
       const entry=s.report?.id===r[1]?s.report:await openReport(r[1]);
@@ -99,7 +105,7 @@ async function route(hash=location.hash){
       c.name=entry.title;
       const changed=s.report?.id!==entry.id;
       if(changed)Object.assign(s,{focus:-1,group:0,task:entry.takes.at(-1)?.task||null,editRef:false});
-      Object.assign(s,{page:'report',report:entry,clip:c,reference:entry.reference,a:analyze(entry.raw,entry.reference,entry.manual),tab:r[2]||'script',
+      Object.assign(s,{page:'report',report:entry,clip:c,reference:entry.reference,a:analyze(entry.raw,entry.reference,entry.manual),tab:r[2]==='diff'&&!usesText(entry.kind)?'today':r[2]||'today',
         temporary:!!s.rows.find(row=>row.id===entry.id)?.temporary});
       if(changed)initialFocus();
       refreshGrade(s.rows.find(row=>row.id===entry.id),s.a).catch(()=>{});
@@ -145,7 +151,7 @@ function tab(name,scroll=true){
 function dismiss(){
   recordSession++;
   mic?.stop();mic=null;micPending=false;
-  if(job){cancelJobs();serial++;job=false}
+  if(job){upload?.abort();cancelJobs();serial++;job=false}
   close();
 }
 function checkText(v,allowEmpty=true){
@@ -212,12 +218,15 @@ async function evaluate(c,purpose='new'){
   if(!c||job)return;
   const isTake=purpose==='take',retry=purpose==='retry';
   const t=isTake?activeTask():null;
-  const reference=isTake?t.text:checkText(s.reference);
+  const reference=isTake?t.text:usesText(retry?s.report.kind:s.kind)?checkText(s.reference):'';
   const id=++serial;
   stop();cursor=0;job=true;
   modal(isTake?'分析本次跟读':'分析录音',progressView('准备音频',isTake?t.text:c.name),'working');
   try{
-    const raw=await execute('analyze',{x:c.x,reference},progress);
+    upload=new AbortController();
+    const cloud=s.cloud?await transcribeClip(s.remote,c,upload.signal,progress):null;
+    if(id!==serial)return;
+    const raw=await execute('analyze',{x:c.x,reference,cloud},progress);
     if(id!==serial)return;
     if(retry&&s.report.manual)Object.assign(raw.dict,await execute('dict',{text:s.report.manual}));
     const a=analyze(raw,reference,retry?s.report.manual:'');
@@ -227,7 +236,7 @@ async function evaluate(c,purpose='new'){
       const score=practiceScore(a,t);
       const w=a.words[0];
       const flagged=a.pron.flags[0],cue=flagged?.cues[0];
-      const advice=a.quality.noisy||a.quality.clipped?'录音质量影响定位。换到安静处，贴近麦克风再试一次。':
+      const advice=a.incomplete?'部分语音未能定位。请听本次录音，暂不评分。':a.quality.noisy||a.quality.clipped?'录音质量影响定位。换到安静处，贴近麦克风再试一次。':
         a.acousticError?'发音模型未加载，建议检查网络后重试。':
         score.hint?score.hint:
         score.score==null&&a.pron.checks.length?a.tasks.find(task=>task.review)?.hint||'这次请先对听。':
@@ -242,16 +251,17 @@ async function evaluate(c,purpose='new'){
       tab('train',false);
       $('.takeResult')?.scrollIntoView({block:'nearest'});
     }else{
-      if(retry&&s.report.raw.review==='done'&&!s.report.raw.acousticError&&
+      if(retry&&!cloud&&s.report.raw.review==='done'&&!s.report.raw.acousticError&&
          (raw.review!=='done'||raw.acousticError)){
         throw Error('新版复核未完成，已保留原来的分析。');
       }
       s.report=retry?{...s.report,raw,initialWords:s.report.initialWords||s.report.raw.firstWords||s.report.raw.rawWords}:{id:uuid(),title:c.name||'英语录音',time:Date.now(),raw,reference,manual:'',wav:c.wav,takes:[]};
-      s.a=a;initialFocus();s.task=null;s.tab='script';s.editRef=false;
+      if(!retry)s.report.kind=s.kind;
+      s.a=a;initialFocus();s.task=null;s.tab=retry?'script':'today';s.editRef=false;
       await persist();
       if(id!==serial)return;
       if(retry&&s.report.manual)toast('已更新自动转写，手动校对稿保留。可在“校对”里恢复自动转写。');
-      await go('report/'+s.report.id+'/script');
+      await go('report/'+s.report.id+'/'+s.tab);
     }
   }catch(e){
     if(id===serial){job=false;close();throw e}
@@ -405,11 +415,30 @@ async function act(el){
   const {act:name,index,kind,id}=el.dataset;
   const i=Number(index);
   if(audioActions.has(name))return audioAction(el,name,i,kind);
+  if(name==='tail')return play(el,[clipAudio(Math.max(0,s.report.raw.tailFrom-.35),s.clip.duration)]);
   if(!['finishMic','close','cancel','choose','txt','takeFile'].includes(name))stop();
   switch(name){
     case 'home':return go('studio');
     case 'history':return go('history');
-    case 'open':return go('report/'+id+'/script');
+    case 'open':return go('report/'+id+'/today');
+    case 'switchAsr':
+      if(!s.remote)return modal('连接豆包转写',speechSettings());
+      s.cloud=!s.cloud;return refresh();
+    case 'connect':{
+      let remote;
+      try{remote=connection($('#bridge').value.trim(),$('#access').value.trim())}
+      catch{throw Error('请输入 HTTPS 服务地址和至少 24 位的工作台访问码。')}
+      el.disabled=true;
+      try{
+        const check=await speechRequest(remote,'ready',AbortSignal.timeout(10000));
+        if(!el.isConnected||!dialog.open)return;
+        if(check.provider!=='doubao')throw Error('无法确认豆包服务。');
+        s.remote=remote;s.cloud=true;close();refresh();
+      }finally{el.disabled=false}
+      return;
+    }
+    case 'point':s.point=i;tab('today',false);$('[data-act=point][data-index="'+i+'"]')?.focus({preventScroll:true});return;
+    case 'backToPhrase':return selectTask(exercise(s.a,'phrase',i));
     case 'remove':return confirmRemove(id,false);
     case 'removeTake':return confirmRemove(id,true);
     case 'delete':await remove(id);close();await route();return toast('已删除分析记录');
@@ -430,7 +459,10 @@ async function act(el){
     case 'clear':s.clip=null;cursor=0;refresh();return;
     case 'txt':textTarget=el.dataset.input;$('#text-file').value='';$('#text-file').click();return;
     case 'analyze':return evaluate(s.clip);
-    case 'retryModel':return evaluate(s.clip,'retry');
+    case 'retryModel':
+      if(!s.cloud)return evaluate(s.clip,'retry');
+      return modal('用豆包重新转写？','<p>将当前录音发送至豆包，重新生成自动文稿。保留初次转写、手动校对和跟读记录。</p><div class="actions">'+button('close','取消','','sub')+button('retryCloud','发送并转写','','primary')+'</div>');
+    case 'retryCloud':close();return evaluate(s.clip,'retry');
     case 'tab':return tab(el.dataset.tab);
     case 'form':return switchForm(i,el.dataset.form);
     case 'practice':return selectTask(exercise(s.a,kind,i));
@@ -485,6 +517,7 @@ document.addEventListener('input',e=>{
   }
 });
 async function change(el){
+  if(el.id==='taskKind'){s.kind=el.value;$('#refField').innerHTML=referenceField(s)}
   if(el.id==='voice'){stop();s.voice=el.value;showWaves(s)}
   if(el.id==='rate'){s.rate=+el.value;changeRate(s.rate)}
   if(el.id==='loop'){s.loop=el.checked;if(!s.loop)stop()}
@@ -512,5 +545,5 @@ for(const event of ['dragenter','dragover','dragleave','drop']){
   });
 }
 window.addEventListener('hashchange',()=>route().catch(feedback));
-window.addEventListener('pagehide',()=>{recordSession++;mic?.stop();stop();cancelJobs()});
+window.addEventListener('pagehide',()=>{recordSession++;mic?.stop();upload?.abort();stop();cancelJobs()});
 route().catch(feedback);

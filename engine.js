@@ -187,20 +187,23 @@ async function review(x,blocks,first){
     }
   }
 }
-async function analyze(x,reference){
-  report('检查录音',.01);
+async function analyze(x,reference,cloud){
+  report('检查录音',cloud ? .54 : .01);
   const {quality,data,energy,gaps}=prepare(x);
   const blocks=windows(data.length,gaps,energy).filter(([a,b])=>b>quality.start&&a<quality.end&&energy.slice(Math.floor(a*100),Math.floor(b*100)).some(e=>e>.0008));
   const slice=(a,b)=>data.subarray(Math.round(a*RATE),Math.round(b*RATE));
   const first=[],events=[],unfiltered=[];
-  report('准备英语转写',.04);
-  for(const name of ['encoder','decoder','joiner'])await session(name,n=>report('准备英语转写',name==='encoder'?.04+n*.18:.225,'首次使用会下载模型'));
-  for(const [i,[a,b]] of blocks.entries()){
-    report('定位英文单词',.24+.09*i/blocks.length,'第 '+(i+1)+' / '+blocks.length+' 段');
-    first.push(...await transcribe(slice(a,b),a));
+  let transcription=cloud,proposals=[];
+  if(!cloud){
+    report('准备英语转写',.04);
+    for(const name of ['encoder','decoder','joiner'])await session(name,n=>report('准备英语转写',name==='encoder'?.04+n*.18:.225,'首次使用会下载模型'));
+    for(const [i,[a,b]] of blocks.entries()){
+      report('定位英文单词',.24+.09*i/blocks.length,'第 '+(i+1)+' / '+blocks.length+' 段');
+      first.push(...await transcribe(slice(a,b),a));
+    }
+    if(!first.length)throw Error('未识别到英文。请使用清晰的单人英语录音，检查音量后重试。');
+    ({proposals=[],...transcription}=await review(x,blocks,first));
   }
-  if(!first.length)throw Error('未识别到英文。请使用清晰的单人英语录音，检查音量后重试。');
-  const {proposals=[],...transcription}=await review(x,blocks,first);
   report('匹配词典读音',.6);
   const dict=await dictionary([...first,...transcription.rawWords,...proposals.flatMap(p=>p.reading)]
     .map(w=>w.word+' '+(w.candidate||'')).join(' ')+' '+reference);
@@ -224,17 +227,19 @@ async function analyze(x,reference){
     events.length=0;unfiltered.length=0;acousticError=true;
   }
   report('按原声核对词尾',.97);
-  const segmented=resolveSegments(transcription.rawWords,proposals,dict,events,quality,gaps);
-  const rawWords=await verifyWords(segmented,lexicon,unfiltered,quality,async(a,b)=>{
+  const segmented=cloud?transcription.rawWords:resolveSegments(transcription.rawWords,proposals,dict,events,quality,gaps);
+  const checked=await verifyWords(segmented,lexicon,unfiltered,quality,async(a,b)=>{
     try{return await acoustic(x.subarray(Math.round(a*RATE),Math.round(b*RATE)),a)}
     catch{return []}
   });
+  // A disagreement may offer a listening choice, never replace a cloud token.
+  const rawWords=cloud?checked.map((w,i)=>({...w,word:segmented[i].word,refined:false})):checked;
   if(rawWords.some(w=>w.formChoices)){
     Object.assign(dict,await dictionary(rawWords.flatMap(w=>w.formChoices||[]).join(' ')));
-    transcription.firstWords=first;
+    if(!cloud)transcription.firstWords=first;
   }
   report('核对停顿和节奏',.98);
-  return {...transcription,rawWords,asrVersion:3,events,quality,gaps,dict,acousticError,energy:Float32Array.from(energy),pitch:pitchTrace(data,energy)};
+  return {...transcription,rawWords,asrVersion:4,events,quality,gaps,dict,acousticError,energy:Float32Array.from(energy),pitch:pitchTrace(data,energy)};
 }
 function sentences(text){
   const out=[];
@@ -309,11 +314,11 @@ async function locateDemo(x){
   await session('phones');
   return acoustic(x,0);
 }
-async function job({id,type,x,text,voice,reference}){
+async function job({id,type,x,text,voice,reference,cloud}){
   current=id;
   try{
     if(!config)config=await jsonFile('./runtime/config.json');
-    const value=type==='analyze'?await analyze(x,reference||''):type==='dict'?await dictionary(text):
+    const value=type==='analyze'?await analyze(x,reference||'',cloud):type==='dict'?await dictionary(text):
       type==='locateDemo'?await locateDemo(x):await readAloud(text,voice||'bella');
     postMessage({id,value});
   }catch(e){

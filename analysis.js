@@ -11,7 +11,8 @@ function pitchStats(start,end,trace){
   const semitones=12*Math.log2(pct(points.slice(-n),.5)/pct(points.slice(0,n),.5));
   return {trend:semitones<-2?'句尾略降':semitones>2?'句尾略升':'起伏较小',span:Math.round(12*Math.log2(pct(points,.9)/pct(points,.1)))};
 }
-const grounded=w=>!w.inserted&&!w.manual&&!w.disputed&&(w.confirmed||w.conf>=.46);
+const grounded=w=>!w.inserted&&!w.manual&&!w.disputed&&!w.approximate&&
+  (w.confirmed||w.conf>=.46||w.timed&&w.conf==null);
 function repeated(words){
   const marks=[];
   for(let i=1;i<words.length;i++){
@@ -97,7 +98,7 @@ function phrasing(ws,pairs,raw,manual){
       size>=5&&!linked&&/^(and|but|or|the|who|which|as|when|would|could|should|will|that|if|yet)$/.test(n.word)||
       size>=8&&!linked||size>=12);
     if(!stop)continue;
-    if(!manual&&!w.mark)w.mark=w.referenceEnd||(!n||p.len>=.72?'.':p.len>=.38?',':'');
+    if(!manual&&!raw.providerText&&!w.mark)w.mark=w.referenceEnd||(!n||p.len>=.72?'.':p.len>=.38?',':'');
     const group=ws.slice(start,i+1);
     const a=group[0].start,b=w.end;
     const words=group.map(t=>t.word).join(' ');
@@ -198,7 +199,7 @@ function priorities(a,dict){
     items.push({...task,category,focus,...extra});
   }
   const flagged=[...a.pron.flags].sort((x,y)=>x.score-y.score||x.index-y.index);
-  for(const w of flagged)add(exercise(a,'word',w.index),'pron',[w.index]);
+  for(const w of flagged)add(exercise(a,'word',w.index),'pron',[w.index],{cue:w.cues[0],initialScore:w.score});
   for(const w of a.pron.checks)add(reviewExercise(a,w,dict),'pron',[w.index]);
   for(const p of [...f.rhythmRisk].sort((x,y)=>y.len-x.len)){
     const t=exercise(a,'link',p.i);
@@ -220,6 +221,25 @@ function priorities(a,dict){
       {label:w.word,interruption:{a:w.start,b:w.end,kind:'填充音'}});
   }
   return items;
+}
+
+// Prefer a reproducible sound or an interruption over a transcription check.
+// Avoid recommending two overlapping snippets or the same exercise twice.
+export function todayPlan(a){
+  if(a.quality.noisy||a.quality.clipped||a.acousticError)return [];
+  const ranked=a.tasks.map((t,i)=>{
+    const word=a.words[t.lo];
+    const priority=t.review?0:t.gap?2+Math.min(1,t.gap.len):t.interruption?2:
+      2+Math.max(0,(100-(word.score??100))/100)+(word.cues.some(c=>c.stress) ? .25 : 0);
+    return {i,t,priority};
+  }).filter(x=>x.priority>0&&!a.words.slice(x.t.lo,x.t.hi+1).some(w=>w.inserted||w.disputed||w.approximate||w.manual));
+  const selected=[];
+  for(const item of ranked.sort((a,b)=>b.priority-a.priority||a.t.start-b.t.start)){
+    if(selected.some(({t})=>t.text===item.t.text||t.lo<=item.t.hi&&t.hi>=item.t.lo))continue;
+    selected.push(item);
+    if(selected.length===3)break;
+  }
+  return selected.map(item=>item.i);
 }
 
 // Text discrepancies are for listening and editing, never pronunciation flags.
@@ -271,11 +291,14 @@ export function analyze(raw,reference='',manual=''){
   const pron=scorePhones(words,raw.quality);
   const timing=flow(words,raw);
   const groups=phrasing(words,timing.pairs,raw,manual);
-  const transcript=sentence(words);
+  const transcript=raw.providerText&&!manual?raw.providerText:sentence(words);
+  const incomplete=raw.tailFrom!=null||raw.provider==='doubao'&&raw.rawWords.some(w=>w.inserted);
+  if(incomplete){pron.grade=null;timing.grade=null}
   const result={words,pron,flow:timing,groups,reference,manual,diff,originalDiff,transcript,quality:raw.quality,
-    suspect:words.filter(w=>!w.manual&&!w.confirmed&&(w.checkText||w.disputed&&!w.refined||!w.refined&&w.conf<.46||
+    incomplete,suspect:words.filter(w=>!w.manual&&!w.confirmed&&(w.checkText||w.disputed&&!w.refined||!w.refined&&w.conf!=null&&w.conf<.46||
       !w.phones.length||w.target)),acousticError:raw.acousticError};
   result.tasks=priorities(result,raw.dict);
+  result.plan=todayPlan(result);
   return result;
 }
 function nearSpelling(a,b){
@@ -289,10 +312,18 @@ export function practiceScore(a,t){
   const needed=tokens(t.text).length;
   const w=a.words[0];
   const parts={phone:a.pron.wordScore,pause:null,score:null,coverage:a.diff?.accuracy??null};
-  if(a.quality.noisy||a.quality.clipped||a.acousticError)return parts;
+  if(a.incomplete||a.quality.noisy||a.quality.clipped||a.acousticError)return {...parts,phone:null};
   if(t.type==='word'||needed===1){
     if(count===1&&a.diff&&(a.diff.accuracy===100||w.target)&&!w.manual){
       parts.score=w.score;
+      const focus=t.cue&&w.phones[t.cue.index];
+      if(t.cue?.stress){
+        parts.hint=w.stress?.heard?'本次第 '+w.stress.heard+' 拍更突出。跟着示范把重音移到第 '+t.cue.stress.target+' 拍。':
+          '对听第 '+t.cue.stress.target+' 拍。单词分只反映音素匹配，不能确认重音已经改善。';
+      }else if(parts.score!=null&&focus?.symbol===t.cue?.expected&&focus?.event?.c>=.72){
+        parts.hint=focus.hit?'第 '+(t.cue.index+1)+' 个音与示范 /'+focus.symbol+'/ 相符。再放回短语里练一次。':
+          '第 '+(t.cue.index+1)+' 个音听起来更接近 /'+ipa(focus.event.p)+'/。单独对听 /'+focus.symbol+'/，再试一次。';
+      }
       if(w.review?.extra)parts.hint=a.tasks.find(item=>item.review)?.hint;
       else if(w.check==='词尾'||w.review?.ending){
         const end=w.phones.at(-1).symbol;
@@ -310,6 +341,9 @@ export function practiceScore(a,t){
   if(!gaps.length||gaps.length<.5*(needed-1)||
      a.flow.breaks.some(g=>g.len>=.65&&!gaps.some(p=>p.gap===g)))return parts;
   const risks=a.flow.rhythmRisk;
+  const boundary=t.focus?.[0]-t.lo;
+  const here=t.gap&&gaps.find(p=>p.i===boundary&&p.label===t.label);
+  if(here)parts.transition={before:t.gap.len,now:here.len,label:here.label};
   parts.pause=Math.max(0,100-risks.reduce((s,p)=>s+Math.min(50,Math.round(Math.max(0,p.len-.24)*80)),0));
   const worst=maxBy(risks,p=>p.len);
   if(worst)parts.gap={a:worst.gap.a,b:worst.gap.b,len:worst.len,label:worst.label};

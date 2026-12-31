@@ -1,5 +1,22 @@
 import {esc,icon,button,only,steps,voicePicker,scriptBox,stamp,date,val,player} from './ui.js';
 const guideURL='https://www.pearsonpte.com/content/dam/ELL/pte/pearsonpte/pdfs/pte-academic-pdfs/PTE-Academic-Test-Taker-Score-Guide.pdf#page=45';
+const kinds={general:'通用口语',RA:'RA · 朗读',RS:'RS · 复述句子',RL:'RL · 复述讲座',DI:'DI · 描述图片',SGD:'SGD · 总结讨论',RTS:'RTS · 情景回应'};
+export const usesText=kind=>!kind||['general','RA','RS'].includes(kind);
+export function referenceField(s){
+  return usesText(s.kind)?scriptBox(s.reference):'<p class="kindNote">本题分析发音与流利度。仅凭回答录音，无法判断内容是否切题。</p>';
+}
+export function speechSettings(){
+  return '<div class="field"><label for="bridge">专属转写服务地址</label><input type="url" autocomplete="off" id="bridge" placeholder="https://…" required>'+
+    '<label for="access">工作台访问码</label><input type="password" autocomplete="off" id="access" placeholder="仅本页有效">'+
+    '<p class="hint">仅连接你信任的 EchoLab 服务。请勿填写豆包密钥。连接时不发送录音。</p></div>'+
+    '<div class="actions">'+button('close','取消','','sub')+button('connect','连接豆包','Check','primary')+'</div>';
+}
+function mode(s){
+  const active=!!s.cloud;
+  return '<div class="speechMode"><div class="between"><b>'+icon('AudioLines',18)+(active?'豆包 · 英文转写':'本机英文转写')+'</b>'+
+    (location.protocol==='file:'?'':button('switchAsr',active?'改用本机':s.remote?'使用豆包':'连接豆包','','flat'))+
+    '</div><p class="hint">'+(active?'开始分析和跟读时会把本段音频发送给豆包。保留重复与口误，不做语法润色。':'录音在浏览器中处理，不会发送到云端。')+'</p></div>';
+}
 export function historyList(rows,recent=false){
   if(!rows.length)return '<div class="empty"><span class="empty-icon">'+icon('History',25)+'</span><div><b>'+(recent?'还没有分析记录':'暂无符合条件的记录')+'</b><p>'+(recent?'完成分析后，可以在这里回听录音、查看报告或继续练习。':'尝试其他关键词，或上传一段新录音。')+'</p></div></div>';
   return '<div class="historyList">'+rows.map(r=>'<article class="history-row"><button class="rowOpen" data-act="open" data-id="'+esc(r.id)+'">'+
@@ -9,17 +26,20 @@ export function historyList(rows,recent=false){
 }
 export function home(s){
   const c=s.clip;
-  return '<div class="heading"><div><h1>口语分析工作台</h1><p>上传一段英语录音，听示范、看分析，再跟读练习。</p></div>'+steps(0)+'</div>'+
-  '<div class="setup"><section class="card source"><div class="titleRow"><h2>'+icon('AudioLines',21)+'英语录音</h2><span class="soft privacy">'+icon('ShieldCheck',16)+'录音仅在本机处理</span></div>'+
+  return '<div class="heading"><div><h1>PTE 口语工作台</h1><p>上传一段回答，先听最值得改进的地方，再跟读复练。</p></div>'+steps(0)+'</div>'+
+  '<div class="setup"><section class="card source"><div class="titleRow"><h2>'+icon('AudioLines',21)+'英语录音</h2><span class="soft privacy">'+icon('ShieldCheck',16)+'记录保存在本机</span></div>'+
   (c?'<div class="loaded" id="drop"><div class="fileicon">'+icon('FileAudio',32)+'</div><h3>'+esc(c.name)+'</h3><p>'+c.duration.toFixed(1)+' 秒 · 已就绪</p>'+player(c.peaks,c.duration,s.rate)+
     '<div class="actions">'+button('choose','更换音频','RefreshCw','sub')+button('clear','移除','Trash2','sub')+'</div></div>':
    '<div class="drop" id="drop"><img width="530" height="183" src="./recording.svg" alt="" draggable="false"><h3>拖放音频文件到这里</h3><p>支持 MP3、WAV、M4A、FLAC 等格式</p>'+
     '<div class="actions">'+button('choose','选择音频','Upload','primary lg')+button('record','直接录音','Mic','sub lg')+'</div><small>单个文件不超过 80 MB，最长 5 分钟</small></div>')+
-   '<div id="sourceError" class="inlineError" role="alert" hidden></div></section>'+
-   '<aside class="card setupOptions"><h2>'+icon('SlidersHorizontal',21)+'分析设置</h2>'+scriptBox(s.reference)+
+   mode(s)+'<div id="sourceError" class="inlineError" role="alert" hidden></div></section>'+
+   '<aside class="card setupOptions"><h2>'+icon('SlidersHorizontal',21)+'分析设置</h2>'+
+   '<div class="field"><label for="taskKind">练习题型</label><label class="select kindSelect">'+icon('FileText')+'<select id="taskKind">'+
+    Object.entries(kinds).map(([k,title])=>'<option value="'+k+'" '+(s.kind===k?'selected':'')+'>'+title+'</option>').join('')+'</select>'+icon('ChevronDown',16)+'</label></div>'+
+   '<div id="refField">'+referenceField(s)+'</div>'+
    '<div class="field"><div class="fieldLabel">示范声音</div>'+voicePicker(s.voice)+'</div>'+
-   button('analyze','开始分析','Sparkles','primary lg full',c?'':'disabled')+
-   '<p class="loadnote">'+icon('Info',14)+'首次使用按需下载模型，合计约 238 MB，之后可复用。</p></aside></div>'+
+   button('analyze',s.cloud?'发送到豆包并分析':'开始分析','Sparkles','primary lg full',c?'':'disabled')+
+   '<p class="loadnote">'+icon('Info',14)+'首次使用按需下载语音模型，之后可复用。</p></aside></div>'+
    '<section class="recent"><div class="between"><h2>'+icon('History',21)+'最近分析</h2>'+(s.rows.length?button('history','全部记录','','flat'):'')+'</div>'+
    historyList(s.rows.slice(0,3),true)+'</section>';
 }
@@ -59,12 +79,12 @@ export function guide(){
     '<a href="'+guideURL+'" target="_blank" rel="noopener noreferrer">查看 Pearson 官方评分指南第 45–46 页</a></div>';
 }
 export function privacy(){
-  return '<div class="prose"><h3>只在当前浏览器处理录音</h3><p>网站从云端加载页面和模型。选择文件、录音、转写、比对和合成示范都在你的设备上完成。工作台不会把录音、参考原文或分析报告发给第三方语音服务。</p>'+
+  return '<div class="prose"><h3>录音处理方式</h3><p>本机模式仅在浏览器内分析。使用豆包时，开始分析、重新转写或提交跟读会将当前录音经专属服务发送至火山引擎。专属服务不保存音频，第三方处理适用其服务条款。参考稿、文件名、历史和报告均不随录音发送。浏览记录和对听不触发上传。</p>'+
     '<h3>记录保存在哪里</h3><p>分析完成后，音频副本、文稿和练习结果保存在当前网站的浏览器数据库中。同一台设备换浏览器、清除网站数据、无痕窗口关闭或浏览器回收空间都可能导致记录不可用。请及时导出需要保留的内容。</p>'+
     '<p>在练习记录中删除报告会一并删除该次跟读。清除模型缓存仅释放模型空间，之后再次使用需要下载。</p>'+button('clearCache','清除模型缓存','Trash2','sub')+'</div>';
 }
 export function licenses(){
-  return '<div class="prose"><h3>语音处理</h3><p>Zipformer English 2023-06-26 生成英文文稿。HuBERT Phoneme 比对音素，CMUdict 提供词典参考。KittenTTS Nano 0.8 搭配 phonemizer 合成美式英语示范。音色为合成音，建议结合自己的录音对听。</p>'+
+  return '<div class="prose"><h3>语音处理</h3><p>豆包流式语音识别 2.0 或本机 Zipformer 生成英文文稿。HuBERT Phoneme 比对音素，CMUdict 提供词典参考。KittenTTS Nano 0.8 搭配 phonemizer 合成常速美式英语示范。</p>'+
     '<h3>开源组件</h3><p>本工具使用 ONNX Runtime Web、Lucide，以及以下模型和数据。应用内的分数和建议由 EchoLab 生成。</p>'+
     [['credits','组件、版本和模型来源'],['apache-2.0','Apache 2.0'],['cmudict','CMUdict'],['onnxruntime','ONNX Runtime'],['ort-notices','第三方声明'],['lucide','Lucide']].map(([k,v])=>'<p><a href="./licenses/'+k+'.txt" target="_blank" rel="noopener">'+v+'</a></p>').join('')+'</div>';
 }

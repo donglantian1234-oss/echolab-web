@@ -6,9 +6,8 @@ export function referenceField(s){
   return usesText(s.kind)?scriptBox(s.reference):'<p class="kindNote">本题分析发音与流利度。仅凭回答录音，无法判断内容是否切题。</p>';
 }
 export function speechSettings(){
-  return '<div class="field"><label for="bridge">专属转写服务地址</label><input type="url" autocomplete="off" id="bridge" placeholder="https://…" required>'+
-    '<label for="access">工作台访问码</label><input type="password" autocomplete="off" id="access" placeholder="仅本页有效">'+
-    '<p class="hint">仅连接你信任的 EchoLab 服务。请勿填写豆包密钥。连接时不发送录音。</p></div>'+
+  return '<div class="field"><label for="access">工作台访问码</label><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" id="access" placeholder="粘贴专属访问码" autofocus required>'+
+    '<p class="hint">访问码仅在本页有效。请勿填写豆包密钥。连接时不发送录音。</p></div>'+
     '<div class="actions">'+button('close','取消','','sub')+button('connect','连接豆包','Check','primary')+'</div>';
 }
 function mode(s){

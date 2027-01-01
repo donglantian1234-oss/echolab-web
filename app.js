@@ -11,6 +11,7 @@ import {pairItems,showWaves,waveTick} from './waveforms.js';
 import {speechSettings,usesText,referenceField} from './views.js';
 import {connection,speechRequest,transcribeClip} from './speech.js';
 const desktop=document.documentElement.dataset.speech==='desktop';
+const speechOrigin='https://speech-production-028b90e2.up.railway.app';
 let upload;
 const root=$('#workspace');
 const dialog=$('#modal');
@@ -116,6 +117,7 @@ async function route(hash=location.hash){
     s.page=hash==='#history'?'history':'studio';
   }
   refresh();window.scrollTo(0,0);
+  if(hash==='#doubao'&&!s.remote&&location.protocol==='https:')modal('连接豆包转写',speechSettings());
   if(s.page==='report')offerForms(s.a,s.report.raw);
 }
 function go(path){
@@ -426,11 +428,11 @@ async function act(el){
       s.cloud=!s.cloud;return refresh();
     case 'connect':{
       let remote;
-      try{remote=connection($('#bridge').value.trim(),$('#access').value.trim())}
-      catch{throw Error('请输入 HTTPS 服务地址和至少 24 位的工作台访问码。')}
+      try{remote=connection(speechOrigin,$('#access').value.trim())}
+      catch{throw Error('请输入完整的工作台访问码，至少 24 位。')}
       el.disabled=true;
       try{
-        const check=await speechRequest(remote,'ready',AbortSignal.timeout(10000));
+        const check=await speechRequest(remote,'ready',AbortSignal.timeout(20000));
         if(!el.isConnected||!dialog.open)return;
         if(check.provider!=='doubao')throw Error('无法确认豆包服务。');
         s.remote=remote;s.cloud=true;close();refresh();
@@ -504,6 +506,12 @@ document.addEventListener('click',e=>{
   else if(e.target.closest('.drop'))pick(false);
 });
 dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
+dialog.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&e.target.id==='access'&&!e.isComposing){
+    e.preventDefault();$('[data-act=connect]',dialog)?.click();
+  }
+});
+dialog.addEventListener('close',()=>{if(!dialog.open&&$('#access'))$('#access').value=''});
 document.addEventListener('input',e=>{
   const el=e.target;
   if(el.id==='reference')s.reference=el.value;
